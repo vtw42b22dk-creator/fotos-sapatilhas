@@ -705,6 +705,7 @@ function cartao(ficha, rever) {
           <button type="button" class="btn pequeno" data-acao="copiar-descricao">Copiar descrição</button>
           <button type="button" class="btn pequeno" data-acao="guardar-foto">Guardar foto</button>
           ${rever ? `<button type="button" class="btn pequeno principal" data-acao="aprovar">Aprovar</button>` : ""}
+          <button type="button" class="btn pequeno" data-acao="apagar">Apagar e repetir</button>
         </div>
       </div>
     </article>`;
@@ -885,6 +886,16 @@ lista.addEventListener("click", async (e) => {
     a.href = img.src;
     a.download = `${cartaoEl.dataset.id || "sapatilhas"}.jpg`;
     a.click();
+  }
+  if (botao.dataset.acao === "apagar") {
+    if (!confirm("Apagar este par para poderes voltar a processar a foto original?")) return;
+    try {
+      if (modo === "telemovel") await idbDelete("fichas", cartaoEl.dataset.id);
+      await atualizar();
+    } catch (err) {
+      estadoTexto.textContent = String(err.message || err);
+    }
+    return;
   }
   if (botao.dataset.acao === "aprovar") {
     botao.disabled = true;
