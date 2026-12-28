@@ -10,9 +10,11 @@ const MODELOS_GEMINI = [
   "gemini-2.5-flash-lite",
   "gemini-3.5-flash",
 ];
-const LIMITE_INCERTEZA = 0.5;
+const MODELOS_GEMINI_IMAGEM = [
+  "gemini-3.1-flash-image",
+  "gemini-2.5-flash-image",
+];
 const LIMITE_CONFIANCA = 0.55;
-const TAMANHO_SAIDA = "1200x1600";
 const DB_NOME = "fotos-sapatilhas";
 const DB_VER = 1;
 
@@ -35,6 +37,17 @@ Devolve JSON com:
 - titulo_en: título em inglês nesta ordem: cor, marca, modelo, tamanho se visível. Sem preço.
 - descricao_pt: descrição curta e honesta em português, 2 a 4 frases, pronta para a Vinted.
 Usa acentos portugueses normais (ç, ã, ão, é). Nunca escrevas Ã§, Ã£o nem Ã©.`;
+
+const PROMPT_CENA = `Image 1 is the pair of sneakers to list. Keep their exact real identity: colors, materials, logos, mesh, sole, laces, shape and any visible wear. Do not turn them into a different model or brand.
+
+Image 2 is the EMPTY photography set that MUST appear in the result: light oak table, beige textured wall, small plant in a black pot on the left. Use this set exactly. Do not invent another room, studio, floor or wall.
+
+Image 3 is ONLY a camera and layout reference (grey/orange ASICS). Copy the camera height, three-quarter side view from the left, both shoes sitting on the table pointing left, same size in the frame, same contact shadow on the wood. Do NOT copy those ASICS, their color, or their logos.
+
+Task: photograph the sneakers from image 1 sitting on the table of image 2, with the same composition as image 3. Restage them. Do not paste the original camera angle (hand-held, top-down, on a bed, etc.).
+Remove hands, arms, people, hangers, beds, walls from image 1, text and watermarks.
+If both shoes are visible in image 1, show both sitting like image 3. If only one is clearly visible, show that one in the front-shoe position of image 3.
+Photorealistic product photo. Portrait 3:4. No text overlay.`;
 
 const ESQUEMA_GEMINI = {
   type: "OBJECT",
@@ -126,14 +139,6 @@ function gravarChaves({ gemini, photoroom, sandbox }) {
   localStorage.setItem(KEYS.gemini, gemini.trim());
   localStorage.setItem(KEYS.photoroom, photoroom.trim());
   localStorage.setItem(KEYS.sandbox, sandbox ? "1" : "0");
-}
-
-function chavePhotoroom() {
-  const c = lerChaves();
-  let key = c.photoroom.trim();
-  if (c.sandbox && key && !key.startsWith("sandbox_")) key = "sandbox_" + key;
-  if (!c.sandbox && key.startsWith("sandbox_")) key = key.slice("sandbox_".length);
-  return key;
 }
 
 function urlFicheiro(rel) {
@@ -351,81 +356,66 @@ async function analisarGemini(blob) {
   throw new Error(ultimo);
 }
 
-async function tratarPhotoroom(blob) {
-  const chave = chavePhotoroom();
-  if (!chave) throw new Error("Falta a chave Photoroom. Abre Chaves.");
-  const jpeg = await paraJpeg(blob, 4000, 0.92);
-  const fundoRes = await fetch("fundo.jpg", { cache: "force-cache" });
-  if (!fundoRes.ok) throw new Error("Não encontrei o fundo.jpg no site.");
-  const fundo = await fundoRes.blob();
-  const enquadramento = {
-    removeBackground: "true",
-    outputSize: TAMANHO_SAIDA,
-    "background.scaling": "fill",
-    horizontalAlignment: "center",
-    verticalAlignment: "bottom",
-    marginLeft: "0.08",
-    marginRight: "0.08",
-    marginBottom: "0.10",
-    marginTop: "0.30",
-    ignorePaddingAndSnapOnCroppedSides: "false",
-    "export.format": "png",
-    "lighting.mode": "ai.preserve-hue-and-saturation",
-    "segmentation.prompt": "sneaker, shoe, lace, sole",
-    "segmentation.negativePrompt": "hand, finger, arm, person, skin, sleeve, watch, bracelet",
+async function jpegDoSite(url) {
+  const res = await fetch(url, { cache: "force-cache" });
+  if (!res.ok) throw new Error(`Não encontrei ${url} no site.`);
+  return paraJpeg(await res.blob(), 1600, 0.88);
+}
+
+async function gerarFotoCena(blob) {
+  const chave = lerChaves().gemini.trim();
+  if (!chave) throw new Error("Falta a chave Gemini. Abre Chaves.");
+  const [produto, fundo, exemplo] = await Promise.all([
+    paraJpeg(blob, 1600, 0.88),
+    jpegDoSite("fundo.jpg"),
+    jpegDoSite("exemplo.jpg"),
+  ]);
+  const corpo = {
+    contents: [{
+      role: "user",
+      parts: [
+        { text: PROMPT_CENA },
+        { inlineData: { mimeType: "image/jpeg", data: await blobParaB64(produto) } },
+        { inlineData: { mimeType: "image/jpeg", data: await blobParaB64(fundo) } },
+        { inlineData: { mimeType: "image/jpeg", data: await blobParaB64(exemplo) } },
+      ],
+    }],
+    generationConfig: {
+      responseModalities: ["TEXT", "IMAGE"],
+      imageConfig: { aspectRatio: "3:4" },
+    },
   };
-  const tentativas = [
-    {
-      headers: {
-        "x-api-key": chave,
-        "pr-ai-shadows-model-version": "2026-04-15",
-        "pr-hd-background-removal": "auto",
-      },
-      data: {
-        ...enquadramento,
-        "shadow.mode": "ai.auto-with-overrides",
-        "shadow.subjectPoseOverride": "upright",
-        "shadow.directionOverride": "behindLeft",
-        "shadow.spreadOverride": "short",
-        "shadow.softnessOverride": "0.55",
-        "shadow.intensityOverride": "0.55",
-      },
-    },
-    {
-      headers: { "x-api-key": chave },
-      data: { ...enquadramento, "shadow.mode": "ai.soft" },
-    },
-  ];
-  let ultimo = "A Photoroom não devolveu a foto tratada.";
-  for (const config of tentativas) {
-    const form = new FormData();
-    form.append("imageFile", jpeg, "foto.jpg");
-    form.append("background.imageFile", fundo, "fundo.jpg");
-    Object.entries(config.data).forEach(([k, v]) => form.append(k, v));
-    const res = await fetch("https://image-api.photoroom.com/v2/edit", {
+  let ultimo = "O Gemini não devolveu a foto da cena.";
+  for (const modelo of MODELOS_GEMINI_IMAGEM) {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
       method: "POST",
-      headers: config.headers,
-      body: form,
+      headers: { "Content-Type": "application/json", "x-goog-api-key": chave },
+      body: JSON.stringify(corpo),
     });
-    if (res.status === 402) {
-      throw new Error("A Photoroom está sem créditos. Sem marca de água só com plano pago em app.photoroom.com/api-dashboard");
-    }
-    if (res.status === 401 || res.status === 403) {
-      throw new Error("A Photoroom recusou a chave ou não há créditos.");
-    }
+    if (res.status === 404) continue;
+    if (res.status === 401 || res.status === 403) throw new Error("A chave Gemini foi recusada.");
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      ultimo = err.error?.message || err.detail || `Photoroom HTTP ${res.status}`;
+      ultimo = err.error?.message || `Gemini HTTP ${res.status}`;
       continue;
     }
-    const png = await res.blob();
-    const incertezaRaw = res.headers.get("x-uncertainty-score");
-    const incerteza = incertezaRaw == null ? null : Number(incertezaRaw);
-    return {
-      blob: await pngParaJpeg(png),
-      incerteza: Number.isFinite(incerteza) ? incerteza : null,
-      sandbox: lerChaves().sandbox,
-    };
+    const data = await res.json();
+    const parts = data.candidates?.[0]?.content?.parts || [];
+    for (const p of parts) {
+      const inline = p.inlineData || p.inline_data || {};
+      if (!inline.data) continue;
+      const mime = inline.mimeType || inline.mime_type || "image/png";
+      const bin = atob(inline.data);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+      const bruto = new Blob([bytes], { type: mime });
+      return {
+        blob: await pngParaJpeg(bruto),
+        incerteza: 0,
+        fonte: "gemini",
+      };
+    }
+    ultimo = "O Gemini analisou mas não gerou a fotografia.";
   }
   throw new Error(ultimo);
 }
@@ -439,10 +429,7 @@ function precisaRevisao(analise, foto, erros) {
     if ((analise.defeitos || []).some((d) => d.gravidade === "alta")) motivos.push("Há pelo menos um defeito grave.");
     if ((analise.confianca || 0) < LIMITE_CONFIANCA) motivos.push("A confiança da análise é baixa.");
   }
-  if (!foto) motivos.push("O recorte da Photoroom falhou.");
-  else if (foto.incerteza == null) motivos.push("A Photoroom não devolveu a confiança do recorte.");
-  else if (foto.incerteza < 0) motivos.push("A Photoroom não conseguiu medir a confiança do recorte.");
-  else if (foto.incerteza >= LIMITE_INCERTEZA) motivos.push(`O recorte ficou incerto (${foto.incerteza.toFixed(2)}).`);
+  if (!foto) motivos.push("A fotografia da cena falhou.");
   return [...new Set(motivos.filter(Boolean))];
 }
 
@@ -495,7 +482,7 @@ async function estadoTelemovel() {
     feitos: (ultimo?.estado || {}).feitos || 0,
     total: (ultimo?.estado || {}).total || 0,
     mensagens: (ultimo?.estado || {}).mensagens || [],
-    erro: (!c.gemini || !c.photoroom) ? "Abre Chaves e cola a Gemini e a Photoroom (só neste telemóvel)." : "",
+    erro: (!c.gemini) ? "Abre Chaves e cola a chave Gemini (só neste telemóvel)." : "",
   };
   return data;
 }
@@ -530,9 +517,9 @@ async function guardarFila(ficheiros) {
 
 async function processarTelemovel() {
   const c = lerChaves();
-  if (!c.gemini || !c.photoroom) {
+  if (!c.gemini) {
     dialogoChaves.showModal();
-    throw new Error("Faltam as chaves.");
+    throw new Error("Falta a chave Gemini.");
   }
   const fila = await idbTodos("fila");
   if (!fila.length) {
@@ -561,10 +548,10 @@ async function processarTelemovel() {
       } catch (e) {
         erros.push(String(e.message || e));
       }
-      acrescentarMsgLocal(`A tratar ${item.nome} na Photoroom...`);
+      acrescentarMsgLocal(`A fotografar ${item.nome} no mesmo sítio do exemplo...`);
       pintar(await estadoTelemovel());
       try {
-        foto = await tratarPhotoroom(item.blob);
+        foto = await gerarFotoCena(item.blob);
       } catch (e) {
         erros.push(String(e.message || e));
       }
@@ -583,7 +570,8 @@ async function processarTelemovel() {
         precisa_revisao: motivos.length > 0,
         motivos_revisao: motivos,
         incerteza_recorte: foto ? foto.incerteza : null,
-        sandbox: lerChaves().sandbox,
+        fonte_foto: foto ? foto.fonte : null,
+        sandbox: false,
         analise: analise || {},
         erros,
         processado_em: agoraIso(),
@@ -637,9 +625,8 @@ function pintar(data) {
   olho.textContent = modo === "servidor" ? "Site no computador" : "No telemóvel";
 
   selos.innerHTML = [
-    data.sandbox ? `<span class="selo aviso">Photoroom sandbox</span>` : `<span class="selo ok">Photoroom produção</span>`,
     data.tem_gemini ? `<span class="selo ok">Gemini ligado</span>` : `<span class="selo aviso">Falta Gemini</span>`,
-    data.fundo ? `<span class="selo ok">Fundo fixo</span>` : `<span class="selo aviso">Falta fundo.jpg</span>`,
+    data.fundo ? `<span class="selo ok">Cena do exemplo</span>` : `<span class="selo aviso">Falta fundo ou exemplo</span>`,
   ].join("");
 
   numeros.innerHTML = [
@@ -691,7 +678,6 @@ function cartao(ficha, rever) {
   const a = ficha.analise || {};
   const foto = fotoSrc(ficha);
   const motivos = (ficha.motivos_revisao || []).join(" · ");
-  const incerteza = ficha.incerteza_recorte == null ? "—" : Number(ficha.incerteza_recorte).toFixed(2);
   return `
     <article class="cartao" data-id="${esc(ficha.id)}">
       <img src="${esc(foto)}" alt="${esc(a.titulo_en || ficha.ficheiro_original || "par")}">
@@ -700,7 +686,7 @@ function cartao(ficha, rever) {
         <p class="meta">${esc(corrigirUtf8(a.marca || "marca?"))} · ${esc(corrigirUtf8(a.modelo_provavel || "modelo?"))} · ${esc(corrigirUtf8(a.cor || "cor?"))} · tamanho ${esc(corrigirUtf8(a.tamanho || "não visível"))}</p>
         <p>${esc(corrigirUtf8(a.estado_geral || ""))}</p>
         ${defeitosHtml(a)}
-        <p class="meta">Confiança da análise ${esc(a.confianca ?? "—")} · incerteza do recorte ${esc(incerteza)}</p>
+        <p class="meta">Confiança da análise ${esc(a.confianca ?? "—")}</p>
         ${motivos ? `<p class="meta">${esc(motivos)}</p>` : ""}
         <label>Título
           <input class="texto" data-campo="titulo" value="">
@@ -799,8 +785,6 @@ async function enviarFicheiros(ficheiros) {
 function preencherChaves() {
   const c = lerChaves();
   document.getElementById("chave-gemini").value = c.gemini;
-  document.getElementById("chave-photoroom").value = c.photoroom;
-  document.getElementById("chave-sandbox").checked = c.sandbox;
 }
 
 escolher.addEventListener("click", () => input.click());
@@ -837,8 +821,8 @@ formChaves.addEventListener("submit", (e) => {
   e.preventDefault();
   gravarChaves({
     gemini: document.getElementById("chave-gemini").value,
-    photoroom: document.getElementById("chave-photoroom").value,
-    sandbox: document.getElementById("chave-sandbox").checked,
+    photoroom: "",
+    sandbox: false,
   });
   dialogoChaves.close();
   atualizar();
@@ -935,7 +919,7 @@ async function arranque() {
     document.getElementById("ajuda-entrada").textContent =
       "No telemóvel as fotos ficam neste aparelho. Tira a foto, processa, e guarda o resultado.";
     const c = lerChaves();
-    if (!c.gemini || !c.photoroom) {
+    if (!c.gemini) {
       preencherChaves();
       dialogoChaves.showModal();
     }

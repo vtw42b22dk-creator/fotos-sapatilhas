@@ -32,6 +32,7 @@ DADOS = RAIZ / "dados"
 REGISTO = DADOS / "registo.json"
 TRABALHO = DADOS / "trabalho"
 FUNDO = RAIZ / "fundo.jpg"
+EXEMPLO = RAIZ / "exemplo.jpg"
 CSV_FICHAS = SAIDA / "fichas.csv"
 PORTA = 8765
 
@@ -42,9 +43,11 @@ MODELOS_GEMINI = [
     "gemini-2.5-flash-lite",
     "gemini-3.5-flash",
 ]
-LIMITE_INCERTEZA = 0.50
+MODELOS_GEMINI_IMAGEM = [
+    "gemini-3.1-flash-image",
+    "gemini-2.5-flash-image",
+]
 LIMITE_CONFIANCA = 0.55
-TAMANHO_SAIDA = "1200x1600"
 
 PROMPT_GEMINI = """És um avaliador de sapatilhas usadas para anúncios na Vinted.
 Analisa APENAS o que está visível na fotografia original. Não inventes defeitos nem tamanhos.
@@ -65,6 +68,18 @@ Devolve JSON com:
 - motivo_revisao: texto curto, ou string vazia
 - titulo_en: título em inglês nesta ordem: cor, marca, modelo, tamanho se visível. Sem preço e sem a palavra "size" se o tamanho não for visível. Exemplo: "Dark Grey Orange Asics Novablast"
 - descricao_pt: descrição curta e honesta em português, 2 a 4 frases, pronta para a Vinted.
+"""
+
+PROMPT_CENA = """Image 1 is the pair of sneakers to list. Keep their exact real identity: colors, materials, logos, mesh, sole, laces, shape and any visible wear. Do not turn them into a different model or brand.
+
+Image 2 is the EMPTY photography set that MUST appear in the result: light oak table, beige textured wall, small plant in a black pot on the left. Use this set exactly. Do not invent another room, studio, floor or wall.
+
+Image 3 is ONLY a camera and layout reference (grey/orange ASICS). Copy the camera height, three-quarter side view from the left, both shoes sitting on the table pointing left, same size in the frame, same contact shadow on the wood. Do NOT copy those ASICS, their color, or their logos.
+
+Task: photograph the sneakers from image 1 sitting on the table of image 2, with the same composition as image 3. Restage them. Do not paste the original camera angle (hand-held, top-down, on a bed, etc.).
+Remove hands, arms, people, hangers, beds, walls from image 1, text and watermarks.
+If both shoes are visible in image 1, show both sitting like image 3. If only one is clearly visible, show that one in the front-shoe position of image 3.
+Photorealistic product photo. Portrait 3:4. No text overlay.
 """
 
 ESQUEMA_GEMINI = {
@@ -378,109 +393,85 @@ def analisar_gemini(caminho: Path, env: dict) -> dict:
     raise RuntimeError(ultimo_erro)
 
 
-def tratar_photoroom(caminho: Path, env: dict) -> dict:
-    chave = env.get("PHOTOROOM_API_KEY") or ""
+def extrair_imagem_gemini(data: dict) -> bytes | None:
+    partes = (((data.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [])
+    for parte in partes:
+        inline = parte.get("inlineData") or parte.get("inline_data") or {}
+        bruto = inline.get("data")
+        if bruto:
+            return base64.b64decode(bruto)
+    return None
+
+
+def gerar_foto_cena(caminho: Path, env: dict) -> dict:
+    chave = env.get("GEMINI_API_KEY") or ""
     if not chave:
-        raise RuntimeError("Falta a chave Photoroom no ficheiro .env do site.")
+        raise RuntimeError("Falta a chave Gemini no ficheiro .env do site.")
     if not FUNDO.exists():
         raise RuntimeError("Não encontrei o fundo.jpg dentro do site.")
+    if not EXEMPLO.exists():
+        raise RuntimeError("Não encontrei o exemplo.jpg dentro do site.")
 
-    jpeg = imagem_para_jpeg_bytes(caminho, lado_max=4000, qualidade=92)
-    fundo_bytes = FUNDO.read_bytes()
-    # A Photoroom trata background.imageFile como fundo opaco em PNG.
-    # JPEG com fundo transparente é recusado, por isso pedimos PNG e gravamos JPEG cá.
-    cabecalho = {
-        "x-api-key": chave,
-        "pr-ai-shadows-model-version": "2026-04-15",
-        "pr-hd-background-removal": "auto",
-    }
-    enquadramento = {
-        "removeBackground": "true",
-        "outputSize": TAMANHO_SAIDA,
-        "background.scaling": "fill",
-        "horizontalAlignment": "center",
-        "verticalAlignment": "bottom",
-        "marginLeft": "0.08",
-        "marginRight": "0.08",
-        "marginBottom": "0.10",
-        "marginTop": "0.30",
-        "ignorePaddingAndSnapOnCroppedSides": "false",
-        "export.format": "png",
-        "lighting.mode": "ai.preserve-hue-and-saturation",
-        "segmentation.prompt": "sneaker, shoe, lace, sole",
-        "segmentation.negativePrompt": "hand, finger, arm, person, skin, sleeve, watch, bracelet",
-        "shadow.mode": "ai.auto-with-overrides",
-        "shadow.subjectPoseOverride": "upright",
-        "shadow.directionOverride": "behindLeft",
-        "shadow.spreadOverride": "short",
-        "shadow.softnessOverride": "0.55",
-        "shadow.intensityOverride": "0.55",
-    }
-    tentativas = [
-        {"headers": cabecalho, "data": dict(enquadramento)},
-        {
-            "headers": {"x-api-key": chave},
-            "data": {
-                **{k: v for k, v in enquadramento.items() if not k.startswith("shadow.")},
-                "shadow.mode": "ai.soft",
-            },
-        },
-    ]
-
-    ultimo_erro = "A Photoroom não devolveu a foto tratada."
-    for config in tentativas:
-        for n in range(3):
-            files = {
-                "imageFile": ("foto.jpg", jpeg, "image/jpeg"),
-                "background.imageFile": ("fundo.jpg", fundo_bytes, "image/jpeg"),
+    produto = imagem_para_jpeg_bytes(caminho, lado_max=1600, qualidade=88)
+    fundo = imagem_para_jpeg_bytes(FUNDO, lado_max=1600, qualidade=88)
+    exemplo = imagem_para_jpeg_bytes(EXEMPLO, lado_max=1600, qualidade=88)
+    corpo = {
+        "contents": [
+            {
+                "role": "user",
+                "parts": [
+                    {"text": PROMPT_CENA},
+                    {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(produto).decode("ascii")}},
+                    {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(fundo).decode("ascii")}},
+                    {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(exemplo).decode("ascii")}},
+                ],
             }
+        ],
+        "generationConfig": {
+            "responseModalities": ["TEXT", "IMAGE"],
+            "imageConfig": {"aspectRatio": "3:4"},
+        },
+    }
+    ultimo_erro = "O Gemini não devolveu a foto da cena."
+    for modelo in MODELOS_GEMINI_IMAGEM:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent"
+        for tentativa in range(3):
             try:
                 res = requests.post(
-                    "https://image-api.photoroom.com/v2/edit",
-                    headers=config["headers"],
-                    data=config["data"],
-                    files=files,
-                    timeout=120,
+                    url,
+                    headers={"Content-Type": "application/json", "x-goog-api-key": chave},
+                    json=corpo,
+                    timeout=180,
                 )
             except requests.RequestException as e:
-                ultimo_erro = f"Falha de rede na Photoroom: {e}"
-                time.sleep(2 * (n + 1))
+                ultimo_erro = f"Falha de rede no Gemini (foto): {e}"
+                time.sleep(2 * (tentativa + 1))
                 continue
-            if res.status_code in {429, 500, 502, 503}:
-                ultimo_erro = f"Photoroom ocupada ({res.status_code})."
-                time.sleep(2 * (n + 1))
+            if res.status_code == 404:
+                ultimo_erro = f"O modelo {modelo} não está disponível."
+                break
+            if res.status_code in {429, 500, 503}:
+                ultimo_erro = f"Gemini ocupado ({res.status_code})."
+                time.sleep(3 * (tentativa + 1))
                 continue
             if res.status_code >= 400:
                 try:
-                    payload = res.json()
-                    msg = (
-                        (payload.get("error") or {}).get("message")
-                        or payload.get("detail")
-                        or res.text[:200]
-                    )
+                    msg = res.json().get("error", {}).get("message") or res.text[:180]
                 except Exception:
-                    msg = res.text[:200]
-                ultimo_erro = f"Photoroom recusou o pedido: {msg}"
-                if res.status_code == 402:
-                    raise RuntimeError(
-                        "A Photoroom está sem créditos. Sem marca de água só com plano pago: https://app.photoroom.com/api-dashboard"
-                    )
+                    msg = res.text[:180]
+                ultimo_erro = f"Gemini recusou o pedido da foto: {msg}"
                 if res.status_code in {401, 403}:
-                    raise RuntimeError(ultimo_erro)
+                    raise RuntimeError("A chave Gemini foi recusada. Verifica o ficheiro .env do site.")
                 break
-            tipo = (res.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-            if "json" in tipo:
-                ultimo_erro = "A Photoroom devolveu um erro em vez da imagem."
-                break
-            incerteza_raw = res.headers.get("x-uncertainty-score")
-            try:
-                incerteza = float(incerteza_raw) if incerteza_raw is not None else None
-            except Exception:
-                incerteza = None
+            bruto = extrair_imagem_gemini(res.json())
+            if not bruto:
+                ultimo_erro = "O Gemini analisou mas não gerou a fotografia."
+                continue
             return {
-                "bytes": png_para_jpeg(res.content),
-                "incerteza": incerteza,
-                "sandbox": bool(env.get("PHOTOROOM_SANDBOX")),
+                "bytes": png_para_jpeg(bruto),
+                "incerteza": 0.0,
+                "fonte": "gemini",
+                "modelo": modelo,
             }
     raise RuntimeError(ultimo_erro)
 
@@ -499,15 +490,7 @@ def precisa_revisao(analise: dict | None, foto: dict | None, erros: list[str]) -
         if float(analise.get("confianca") or 0) < LIMITE_CONFIANCA:
             motivos.append("A confiança da análise é baixa.")
     if not foto:
-        motivos.append("O recorte da Photoroom falhou.")
-    else:
-        incerteza = foto.get("incerteza")
-        if incerteza is None:
-            motivos.append("A Photoroom não devolveu a confiança do recorte.")
-        elif incerteza < 0:
-            motivos.append("A Photoroom não conseguiu medir a confiança do recorte.")
-        elif incerteza >= LIMITE_INCERTEZA:
-            motivos.append(f"O recorte ficou incerto ({incerteza:.2f}).")
+        motivos.append("A fotografia da cena falhou.")
     # unique preserve order
     vistos = []
     for m in motivos:
@@ -601,9 +584,9 @@ def mover_sem_apagar(origem: Path, destino_pasta: Path) -> Path:
 def recorte_ok(ficha: dict | None) -> bool:
     if not ficha:
         return False
-    if ficha.get("incerteza_recorte") is None:
+    if ficha.get("fonte_foto") != "gemini":
         return False
-    if any("Photoroom" in str(e) for e in (ficha.get("erros") or [])):
+    if ficha.get("erros"):
         return False
     foto = str(ficha.get("foto_final") or "")
     return bool(foto) and "-original" not in Path(foto).name
@@ -649,19 +632,23 @@ def processar_ficheiro(caminho: Path, env: dict, registo: dict) -> dict:
             analise = None
 
     foto_guardada = TRABALHO / f"{digest}.jpg"
-    if foto_guardada.exists() and trabalho.get("photoroom_ok"):
+    if foto_guardada.exists() and trabalho.get("cena_ok"):
         foto_bytes = foto_guardada.read_bytes()
-        foto_info = {"incerteza": trabalho.get("incerteza"), "sandbox": trabalho.get("sandbox")}
+        foto_info = {
+            "incerteza": 0.0,
+            "fonte": trabalho.get("fonte_foto") or "gemini",
+            "modelo": trabalho.get("modelo_foto"),
+        }
     else:
-        acrescentar_msg(f"A tratar {caminho.name} na Photoroom (sandbox)...")
+        acrescentar_msg(f"A fotografar {caminho.name} no mesmo sítio do exemplo...")
         try:
-            resultado = tratar_photoroom(caminho, env)
+            resultado = gerar_foto_cena(caminho, env)
             foto_bytes = resultado["bytes"]
             foto_info = resultado
             foto_guardada.write_bytes(foto_bytes)
-            trabalho["photoroom_ok"] = True
-            trabalho["incerteza"] = resultado.get("incerteza")
-            trabalho["sandbox"] = resultado.get("sandbox")
+            trabalho["cena_ok"] = True
+            trabalho["fonte_foto"] = resultado.get("fonte")
+            trabalho["modelo_foto"] = resultado.get("modelo")
             gravar_trabalho(digest, trabalho)
         except Exception as e:
             erros.append(str(e))
@@ -698,7 +685,8 @@ def processar_ficheiro(caminho: Path, env: dict, registo: dict) -> dict:
         "precisa_revisao": revisao,
         "motivos_revisao": motivos,
         "incerteza_recorte": None if not foto_info else foto_info.get("incerteza"),
-        "sandbox": bool(env.get("PHOTOROOM_SANDBOX")),
+        "fonte_foto": None if not foto_info else foto_info.get("fonte"),
+        "sandbox": False,
         "analise": analise or {},
         "erros": erros,
         "processado_em": agora_iso(),
@@ -733,13 +721,13 @@ def processar_novas() -> None:
         try:
             env = carregar_env()
             garantir_pastas()
-            if not env.get("GEMINI_API_KEY") or not env.get("PHOTOROOM_API_KEY"):
+            if not env.get("GEMINI_API_KEY"):
                 with estado_lock:
-                    ESTADO["erro"] = "Faltam as chaves no ficheiro .env do site."
+                    ESTADO["erro"] = "Falta a chave Gemini no ficheiro .env do site."
                 return
-            if not FUNDO.exists():
+            if not FUNDO.exists() or not EXEMPLO.exists():
                 with estado_lock:
-                    ESTADO["erro"] = "Falta o fundo.jpg dentro do site."
+                    ESTADO["erro"] = "Faltam o fundo.jpg ou o exemplo.jpg dentro do site."
                 return
 
             registo = ler_registo()
@@ -801,10 +789,10 @@ def resumo_site() -> dict:
         estado["mensagens"] = list(ESTADO["mensagens"])
     return {
         "ok": True,
-        "sandbox": bool(env.get("PHOTOROOM_SANDBOX")),
+        "sandbox": False,
         "tem_gemini": bool(env.get("GEMINI_API_KEY")),
-        "tem_photoroom": bool(env.get("PHOTOROOM_API_KEY")),
-        "fundo": FUNDO.exists(),
+        "tem_photoroom": False,
+        "fundo": FUNDO.exists() and EXEMPLO.exists(),
         "entrada": [p.name for p in listar_imagens(ENTRADA)],
         "prontas": [f for f in fichas if not f.get("precisa_revisao")],
         "revisao": [f for f in fichas if f.get("precisa_revisao")],
@@ -816,6 +804,7 @@ def resumo_site() -> dict:
             "revisao": "saida/revisao",
             "processadas": "processadas",
             "fundo": "fundo.jpg",
+            "exemplo": "exemplo.jpg",
         },
     }
 

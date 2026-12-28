@@ -1,10 +1,11 @@
-const CACHE = "fotos-sapatilhas-v4";
+const CACHE = "fotos-sapatilhas-v5";
 const FICHEIROS = [
   "./",
   "./index.html",
   "./styles.css",
   "./app.js",
   "./fundo.jpg",
+  "./exemplo.jpg",
   "./icon.png",
   "./manifest.webmanifest",
 ];
