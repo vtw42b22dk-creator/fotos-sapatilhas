@@ -1,0 +1,19 @@
+{
+  "name": "Fotos das sapatilhas",
+  "short_name": "Sapatilhas",
+  "description": "Analisa e trata fotos de sapatilhas para a Vinted.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4efe6",
+  "theme_color": "#d3542b",
+  "lang": "pt",
+  "icons": [
+    {
+      "src": "icon.png",
+      "sizes": "128x128",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

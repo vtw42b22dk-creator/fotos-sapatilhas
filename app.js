@@ -1,0 +1,895 @@
+const KEYS = {
+  gemini: "fotos_sapatilhas_gemini",
+  photoroom: "fotos_sapatilhas_photoroom",
+  sandbox: "fotos_sapatilhas_sandbox",
+};
+
+const MODELOS_GEMINI = [
+  "gemini-2.5-flash",
+  "gemini-3.8-flash",
+  "gemini-2.5-flash-lite",
+  "gemini-3.5-flash",
+];
+const LIMITE_INCERTEZA = 0.5;
+const LIMITE_CONFIANCA = 0.55;
+const TAMANHO_SAIDA = "1200x1600";
+const DB_NOME = "fotos-sapatilhas";
+const DB_VER = 1;
+
+const PROMPT_GEMINI = `És um avaliador de sapatilhas usadas para anúncios na Vinted.
+Analisa APENAS o que está visível na fotografia original. Não inventes defeitos nem tamanhos.
+Se o tamanho não estiver visível, usa "não visível".
+Sê honesto: se a foto for má, o modelo não for claro, ou houver dúvida, marca revisão humana.
+
+Devolve JSON com:
+- marca
+- modelo_provavel
+- cor (em inglês, curta, ex: "Dark Grey / Orange")
+- tamanho (visível ou "não visível")
+- estado_geral (resumo curto em português)
+- defeitos: lista de {zona, tipo, gravidade, descricao}
+  gravidade só pode ser: baixa, media, alta
+- confianca: número de 0 a 1
+- precisa_revisao_humana: true se houver defeito grave, dúvida no modelo, foto má, ou estado incerto
+- motivo_revisao: texto curto, ou string vazia
+- titulo_en: título em inglês nesta ordem: cor, marca, modelo, tamanho se visível. Sem preço.
+- descricao_pt: descrição curta e honesta em português, 2 a 4 frases, pronta para a Vinted.`;
+
+const ESQUEMA_GEMINI = {
+  type: "OBJECT",
+  properties: {
+    marca: { type: "STRING" },
+    modelo_provavel: { type: "STRING" },
+    cor: { type: "STRING" },
+    tamanho: { type: "STRING" },
+    estado_geral: { type: "STRING" },
+    defeitos: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: {
+          zona: { type: "STRING" },
+          tipo: { type: "STRING" },
+          gravidade: { type: "STRING", enum: ["baixa", "media", "alta"] },
+          descricao: { type: "STRING" },
+        },
+        required: ["zona", "tipo", "gravidade", "descricao"],
+      },
+    },
+    confianca: { type: "NUMBER" },
+    precisa_revisao_humana: { type: "BOOLEAN" },
+    motivo_revisao: { type: "STRING" },
+    titulo_en: { type: "STRING" },
+    descricao_pt: { type: "STRING" },
+  },
+  required: [
+    "marca",
+    "modelo_provavel",
+    "cor",
+    "tamanho",
+    "estado_geral",
+    "defeitos",
+    "confianca",
+    "precisa_revisao_humana",
+    "motivo_revisao",
+    "titulo_en",
+    "descricao_pt",
+  ],
+};
+
+const drop = document.getElementById("drop");
+const input = document.getElementById("ficheiro");
+const camara = document.getElementById("camara");
+const escolher = document.getElementById("escolher");
+const tirar = document.getElementById("tirar");
+const processar = document.getElementById("processar");
+const estadoTexto = document.getElementById("estado-texto");
+const barra = document.getElementById("barra");
+const barraFill = document.getElementById("barra-fill");
+const log = document.getElementById("log");
+const selos = document.getElementById("selos");
+const numeros = document.getElementById("numeros");
+const lista = document.getElementById("lista");
+const abas = document.getElementById("abas");
+const olho = document.getElementById("olho");
+const dialogoChaves = document.getElementById("dialogo-chaves");
+const formChaves = document.getElementById("form-chaves");
+
+let aba = "prontas";
+let ultimo = null;
+let aEnviar = false;
+let aCorrerLocal = false;
+let modo = "telemovel";
+const urlsBlob = new Map();
+
+function esc(v) {
+  return String(v ?? "").replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  }[c]));
+}
+
+function lerChaves() {
+  const sandboxGuardado = localStorage.getItem(KEYS.sandbox);
+  return {
+    gemini: localStorage.getItem(KEYS.gemini) || "",
+    photoroom: localStorage.getItem(KEYS.photoroom) || "",
+    sandbox: sandboxGuardado === null ? true : sandboxGuardado !== "0",
+  };
+}
+
+function gravarChaves({ gemini, photoroom, sandbox }) {
+  localStorage.setItem(KEYS.gemini, gemini.trim());
+  localStorage.setItem(KEYS.photoroom, photoroom.trim());
+  localStorage.setItem(KEYS.sandbox, sandbox ? "1" : "0");
+}
+
+function chavePhotoroom() {
+  const c = lerChaves();
+  let key = c.photoroom.trim();
+  if (c.sandbox && key && !key.startsWith("sandbox_")) key = "sandbox_" + key;
+  if (!c.sandbox && key.startsWith("sandbox_")) key = key.slice("sandbox_".length);
+  return key;
+}
+
+function urlFicheiro(rel) {
+  if (!rel) return "";
+  return `api/ficheiro?p=${encodeURIComponent(rel)}`;
+}
+
+function blobUrl(chave, blob) {
+  if (!blob) return "";
+  const velho = urlsBlob.get(chave);
+  if (velho) URL.revokeObjectURL(velho);
+  const url = URL.createObjectURL(blob);
+  urlsBlob.set(chave, url);
+  return url;
+}
+
+function abrirDB() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NOME, DB_VER);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains("fila")) db.createObjectStore("fila", { keyPath: "id" });
+      if (!db.objectStoreNames.contains("fichas")) db.createObjectStore("fichas", { keyPath: "id" });
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function idbTodos(store) {
+  const db = await abrirDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(store, "readonly");
+    const req = tx.objectStore(store).getAll();
+    req.onsuccess = () => resolve(req.result || []);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function idbGet(store, id) {
+  const db = await abrirDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(store, "readonly");
+    const req = tx.objectStore(store).get(id);
+    req.onsuccess = () => resolve(req.result || null);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function idbPut(store, value) {
+  const db = await abrirDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(store, "readwrite");
+    tx.objectStore(store).put(value);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+async function idbDelete(store, id) {
+  const db = await abrirDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(store, "readwrite");
+    tx.objectStore(store).delete(id);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+async function hashBlob(blob) {
+  const buf = await blob.arrayBuffer();
+  const hash = await crypto.subtle.digest("SHA-256", buf);
+  return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function parseJsonSolto(texto) {
+  const bruto = String(texto || "").trim();
+  const tentativas = [bruto];
+  const fence = bruto.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fence) tentativas.push(fence[1].trim());
+  const bloco = bruto.match(/\{[\s\S]*\}/);
+  if (bloco) tentativas.push(bloco[0]);
+  for (const t of tentativas) {
+    try {
+      const data = JSON.parse(t);
+      if (data && typeof data === "object") return data;
+    } catch (e) {}
+  }
+  throw new Error("A resposta da IA não veio em JSON válido.");
+}
+
+function gravidade(valor) {
+  const v = String(valor || "").toLowerCase().replace("média", "media").replace("médio", "media");
+  if (["baixa", "media", "alta"].includes(v)) return v;
+  if (["low", "minor"].includes(v)) return "baixa";
+  if (["medium", "moderate"].includes(v)) return "media";
+  if (["high", "severe", "grave"].includes(v)) return "alta";
+  return "media";
+}
+
+function normalizarAnalise(data) {
+  const defeitos = (data.defeitos || []).filter((d) => d && typeof d === "object").map((d) => ({
+    zona: String(d.zona || "não especificada").trim(),
+    tipo: String(d.tipo || "defeito").trim(),
+    gravidade: gravidade(d.gravidade),
+    descricao: String(d.descricao || "").trim(),
+  }));
+  let confianca = Number(data.confianca);
+  if (!Number.isFinite(confianca)) confianca = 0;
+  confianca = Math.max(0, Math.min(1, confianca));
+  let precisa = Boolean(data.precisa_revisao_humana);
+  if (defeitos.some((d) => d.gravidade === "alta")) precisa = true;
+  if (confianca < LIMITE_CONFIANCA) precisa = true;
+  return {
+    marca: String(data.marca || "").trim(),
+    modelo_provavel: String(data.modelo_provavel || "").trim(),
+    cor: String(data.cor || "").trim(),
+    tamanho: String(data.tamanho || "não visível").trim() || "não visível",
+    estado_geral: String(data.estado_geral || "").trim(),
+    defeitos,
+    confianca: Math.round(confianca * 1000) / 1000,
+    precisa_revisao_humana: precisa,
+    motivo_revisao: String(data.motivo_revisao || "").trim(),
+    titulo_en: String(data.titulo_en || "").trim(),
+    descricao_pt: String(data.descricao_pt || "").trim(),
+  };
+}
+
+async function paraJpeg(blob, ladoMax, qualidade) {
+  const bmp = await createImageBitmap(blob, { imageOrientation: "from-image" });
+  const scale = Math.min(1, ladoMax / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(bmp.width * scale));
+  c.height = Math.max(1, Math.round(bmp.height * scale));
+  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+  bmp.close?.();
+  return new Promise((resolve, reject) => {
+    c.toBlob((out) => (out ? resolve(out) : reject(new Error("Não converti a foto."))), "image/jpeg", qualidade);
+  });
+}
+
+async function pngParaJpeg(blob) {
+  const bmp = await createImageBitmap(blob);
+  const c = document.createElement("canvas");
+  c.width = bmp.width;
+  c.height = bmp.height;
+  const ctx = c.getContext("2d");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.drawImage(bmp, 0, 0);
+  bmp.close?.();
+  return new Promise((resolve, reject) => {
+    c.toBlob((out) => (out ? resolve(out) : reject(new Error("Não gravei o JPEG."))), "image/jpeg", 0.92);
+  });
+}
+
+async function blobParaB64(blob) {
+  const buf = await blob.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+async function analisarGemini(blob) {
+  const chave = lerChaves().gemini.trim();
+  if (!chave) throw new Error("Falta a chave Gemini. Abre Chaves.");
+  const jpeg = await paraJpeg(blob, 2048, 0.88);
+  const corpo = {
+    contents: [{
+      role: "user",
+      parts: [
+        { text: PROMPT_GEMINI },
+        { inlineData: { mimeType: "image/jpeg", data: await blobParaB64(jpeg) } },
+      ],
+    }],
+    generationConfig: {
+      temperature: 0.2,
+      responseMimeType: "application/json",
+      responseSchema: ESQUEMA_GEMINI,
+    },
+  };
+  let ultimo = "Não consegui analisar a foto com o Gemini.";
+  for (const modelo of MODELOS_GEMINI) {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": chave },
+      body: JSON.stringify(corpo),
+    });
+    if (res.status === 404) continue;
+    if (res.status === 401 || res.status === 403) throw new Error("A chave Gemini foi recusada.");
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      ultimo = err.error?.message || `Gemini HTTP ${res.status}`;
+      continue;
+    }
+    const data = await res.json();
+    const texto = (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join("").trim();
+    if (!texto) continue;
+    const analise = normalizarAnalise(parseJsonSolto(texto));
+    analise.modelo_gemini = modelo;
+    return analise;
+  }
+  throw new Error(ultimo);
+}
+
+async function tratarPhotoroom(blob) {
+  const chave = chavePhotoroom();
+  if (!chave) throw new Error("Falta a chave Photoroom. Abre Chaves.");
+  const jpeg = await paraJpeg(blob, 4000, 0.92);
+  const fundoRes = await fetch("fundo.jpg", { cache: "force-cache" });
+  if (!fundoRes.ok) throw new Error("Não encontrei o fundo.jpg no site.");
+  const fundo = await fundoRes.blob();
+  const enquadramento = {
+    removeBackground: "true",
+    outputSize: TAMANHO_SAIDA,
+    "background.scaling": "fill",
+    horizontalAlignment: "center",
+    verticalAlignment: "bottom",
+    marginLeft: "0.08",
+    marginRight: "0.08",
+    marginBottom: "0.11",
+    marginTop: "0.28",
+    ignorePaddingAndSnapOnCroppedSides: "false",
+    "export.format": "png",
+  };
+  const tentativas = [
+    { ...enquadramento, "shadow.mode": "ai.soft" },
+    { ...enquadramento },
+  ];
+  let ultimo = "A Photoroom não devolveu a foto tratada.";
+  for (const campos of tentativas) {
+    const form = new FormData();
+    form.append("imageFile", jpeg, "foto.jpg");
+    form.append("background.imageFile", fundo, "fundo.jpg");
+    Object.entries(campos).forEach(([k, v]) => form.append(k, v));
+    const res = await fetch("https://image-api.photoroom.com/v2/edit", {
+      method: "POST",
+      headers: { "x-api-key": chave },
+      body: form,
+    });
+    if (res.status === 401 || res.status === 402 || res.status === 403) {
+      throw new Error("A Photoroom recusou a chave ou não há créditos.");
+    }
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      ultimo = err.error?.message || err.detail || `Photoroom HTTP ${res.status}`;
+      continue;
+    }
+    const png = await res.blob();
+    const incertezaRaw = res.headers.get("x-uncertainty-score");
+    const incerteza = incertezaRaw == null ? null : Number(incertezaRaw);
+    return {
+      blob: await pngParaJpeg(png),
+      incerteza: Number.isFinite(incerteza) ? incerteza : null,
+      sandbox: lerChaves().sandbox,
+    };
+  }
+  throw new Error(ultimo);
+}
+
+function precisaRevisao(analise, foto, erros) {
+  const motivos = [];
+  (erros || []).forEach((e) => motivos.push(e));
+  if (!analise) motivos.push("A análise da foto falhou.");
+  else {
+    if (analise.precisa_revisao_humana) motivos.push(analise.motivo_revisao || "O Gemini pediu revisão humana.");
+    if ((analise.defeitos || []).some((d) => d.gravidade === "alta")) motivos.push("Há pelo menos um defeito grave.");
+    if ((analise.confianca || 0) < LIMITE_CONFIANCA) motivos.push("A confiança da análise é baixa.");
+  }
+  if (!foto) motivos.push("O recorte da Photoroom falhou.");
+  else if (foto.incerteza == null) motivos.push("A Photoroom não devolveu a confiança do recorte.");
+  else if (foto.incerteza < 0) motivos.push("A Photoroom não conseguiu medir a confiança do recorte.");
+  else if (foto.incerteza >= LIMITE_INCERTEZA) motivos.push(`O recorte ficou incerto (${foto.incerteza.toFixed(2)}).`);
+  return [...new Set(motivos.filter(Boolean))];
+}
+
+function agoraIso() {
+  return new Date().toISOString();
+}
+
+function slug(texto) {
+  return String(texto || "foto").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[-._]+|[-._]+$/g, "").slice(0, 60) || "foto";
+}
+
+function acrescentarMsgLocal(texto) {
+  ultimo = ultimo || vazioEstado();
+  ultimo.estado = ultimo.estado || { mensagens: [] };
+  ultimo.estado.mensagens = [...(ultimo.estado.mensagens || []), { quando: agoraIso(), texto }].slice(-80);
+}
+
+function vazioEstado() {
+  const c = lerChaves();
+  return {
+    ok: true,
+    sandbox: c.sandbox,
+    tem_gemini: Boolean(c.gemini),
+    tem_photoroom: Boolean(c.photoroom),
+    fundo: true,
+    entrada: [],
+    prontas: [],
+    revisao: [],
+    total_processadas: 0,
+    estado: { a_correr: false, atual: "", feitos: 0, total: 0, mensagens: [], erro: "" },
+  };
+}
+
+async function estadoTelemovel() {
+  const c = lerChaves();
+  const fila = await idbTodos("fila");
+  const fichas = (await idbTodos("fichas")).sort((a, b) => String(b.processado_em).localeCompare(String(a.processado_em)));
+  const data = vazioEstado();
+  data.sandbox = c.sandbox;
+  data.tem_gemini = Boolean(c.gemini);
+  data.tem_photoroom = Boolean(c.photoroom);
+  data.entrada = fila.map((f) => f.nome);
+  data.entradaItens = fila;
+  data.prontas = fichas.filter((f) => !f.precisa_revisao);
+  data.revisao = fichas.filter((f) => f.precisa_revisao);
+  data.total_processadas = fichas.length;
+  data.estado = {
+    a_correr: aCorrerLocal,
+    atual: (ultimo?.estado || {}).atual || "",
+    feitos: (ultimo?.estado || {}).feitos || 0,
+    total: (ultimo?.estado || {}).total || 0,
+    mensagens: (ultimo?.estado || {}).mensagens || [],
+    erro: (!c.gemini || !c.photoroom) ? "Abre Chaves e cola a Gemini e a Photoroom (só neste telemóvel)." : "",
+  };
+  return data;
+}
+
+async function guardarFila(ficheiros) {
+  const listaF = [...ficheiros].filter((f) => f && f.size);
+  const guardados = [];
+  const ignorados = [];
+  const fichas = await idbTodos("fichas");
+  const hashes = new Set(fichas.map((f) => f.hash));
+  const fila = await idbTodos("fila");
+  fila.forEach((f) => hashes.add(f.hash));
+  for (const f of listaF) {
+    const blob = f.slice(0, f.size, f.type || "image/jpeg");
+    const digest = await hashBlob(blob);
+    if (hashes.has(digest)) {
+      ignorados.push({ nome: f.name, motivo: "Esta foto já foi processada ou já está na fila." });
+      continue;
+    }
+    hashes.add(digest);
+    await idbPut("fila", {
+      id: digest,
+      nome: f.name || "foto.jpg",
+      hash: digest,
+      blob,
+      criado: agoraIso(),
+    });
+    guardados.push(f.name);
+  }
+  return { guardados, ignorados };
+}
+
+async function processarTelemovel() {
+  const c = lerChaves();
+  if (!c.gemini || !c.photoroom) {
+    dialogoChaves.showModal();
+    throw new Error("Faltam as chaves.");
+  }
+  const fila = await idbTodos("fila");
+  if (!fila.length) {
+    acrescentarMsgLocal("Não há fotos novas na fila.");
+    return;
+  }
+  aCorrerLocal = true;
+  acrescentarMsgLocal(`Encontrei ${fila.length} foto(s) para tratar.`);
+  ultimo = await estadoTelemovel();
+  ultimo.estado.a_correr = true;
+  ultimo.estado.total = fila.length;
+  pintar(ultimo);
+  try {
+    for (let i = 0; i < fila.length; i += 1) {
+      const item = fila[i];
+      ultimo.estado.atual = item.nome;
+      ultimo.estado.feitos = i;
+      pintar(ultimo);
+      const erros = [];
+      let analise = null;
+      let foto = null;
+      acrescentarMsgLocal(`A analisar ${item.nome} com o Gemini...`);
+      pintar(await estadoTelemovel());
+      try {
+        analise = await analisarGemini(item.blob);
+      } catch (e) {
+        erros.push(String(e.message || e));
+      }
+      acrescentarMsgLocal(`A tratar ${item.nome} na Photoroom...`);
+      pintar(await estadoTelemovel());
+      try {
+        foto = await tratarPhotoroom(item.blob);
+      } catch (e) {
+        erros.push(String(e.message || e));
+      }
+      if (!analise && !foto) {
+        acrescentarMsgLocal(`${item.nome} ficou na fila. ${erros.join(" ")}`);
+        continue;
+      }
+      const motivos = precisaRevisao(analise, foto, erros);
+      const ident = `${new Date().toISOString().replace(/[-:]/g, "").slice(0, 15)}-${item.hash.slice(0, 8)}-${slug(item.nome)}`;
+      await idbPut("fichas", {
+        id: ident,
+        hash: item.hash,
+        ficheiro_original: item.nome,
+        fotoBlob: foto?.blob || item.blob,
+        pasta: motivos.length ? "saida/revisao" : "saida",
+        precisa_revisao: motivos.length > 0,
+        motivos_revisao: motivos,
+        incerteza_recorte: foto ? foto.incerteza : null,
+        sandbox: lerChaves().sandbox,
+        analise: analise || {},
+        erros,
+        processado_em: agoraIso(),
+      });
+      await idbDelete("fila", item.id);
+      acrescentarMsgLocal(motivos.length
+        ? `${item.nome} ficou para reveres à mão.`
+        : `${item.nome} ficou pronta.`);
+      ultimo.estado.feitos = i + 1;
+      pintar(await estadoTelemovel());
+    }
+  } finally {
+    aCorrerLocal = false;
+    acrescentarMsgLocal("Processamento terminado.");
+  }
+}
+
+async function aprovarLocal(id) {
+  const ficha = await idbGet("fichas", id);
+  if (!ficha) throw new Error("Não encontrei essa ficha.");
+  ficha.precisa_revisao = false;
+  ficha.pasta = "saida";
+  ficha.aprovado_em = agoraIso();
+  await idbPut("fichas", ficha);
+}
+
+async function detetarModo() {
+  try {
+    const res = await fetch("api/estado", { cache: "no-store" });
+    if (!res.ok) return "telemovel";
+    const data = await res.json();
+    return data?.ok ? "servidor" : "telemovel";
+  } catch (e) {
+    return "telemovel";
+  }
+}
+
+async function lerEstado() {
+  if (modo === "servidor") {
+    const res = await fetch("api/estado", { cache: "no-store" });
+    if (!res.ok) throw new Error("O site não respondeu.");
+    return res.json();
+  }
+  return estadoTelemovel();
+}
+
+function pintar(data) {
+  ultimo = data;
+  const estado = data.estado || {};
+  const aCorrer = Boolean(estado.a_correr);
+  olho.textContent = modo === "servidor" ? "Site no computador" : "No telemóvel";
+
+  selos.innerHTML = [
+    data.sandbox ? `<span class="selo aviso">Photoroom sandbox</span>` : `<span class="selo ok">Photoroom produção</span>`,
+    data.tem_gemini ? `<span class="selo ok">Gemini ligado</span>` : `<span class="selo aviso">Falta Gemini</span>`,
+    data.fundo ? `<span class="selo ok">Fundo fixo</span>` : `<span class="selo aviso">Falta fundo.jpg</span>`,
+  ].join("");
+
+  numeros.innerHTML = [
+    ["Na fila", (data.entrada || []).length],
+    ["Prontas", (data.prontas || []).length],
+    ["Para rever", (data.revisao || []).length],
+  ].map(([nome, n]) => `<div class="numero"><b>${n}</b><span>${nome}</span></div>`).join("");
+
+  if (aCorrer) {
+    const total = estado.total || 0;
+    const feitos = estado.feitos || 0;
+    estadoTexto.textContent = estado.atual
+      ? `A tratar ${estado.atual} (${feitos}/${total})`
+      : "A começar...";
+    barra.hidden = false;
+    barraFill.style.width = `${total ? Math.round((feitos / total) * 100) : 8}%`;
+  } else if (estado.erro) {
+    estadoTexto.textContent = estado.erro;
+    barra.hidden = true;
+  } else if ((data.entrada || []).length) {
+    estadoTexto.textContent = `${data.entrada.length} foto(s) à espera. Carrega em processar.`;
+    barra.hidden = true;
+  } else {
+    estadoTexto.textContent = "À espera de fotos novas.";
+    barra.hidden = true;
+  }
+
+  processar.disabled = aCorrer || aEnviar;
+  processar.textContent = aCorrer ? "A processar..." : "Processar fotos novas";
+  log.innerHTML = (estado.mensagens || []).slice().reverse().slice(0, 8)
+    .map((m) => `<li>${esc(m.texto)}</li>`).join("");
+  pintarLista(data);
+}
+
+function defeitosHtml(analise) {
+  const listaDef = analise?.defeitos || [];
+  if (!listaDef.length) return "<p class=\"meta\">Sem defeitos visíveis na análise.</p>";
+  return `<ul class="defeitos">${listaDef.map((d) =>
+    `<li class="${esc(d.gravidade)}"><b>${esc(d.zona)}</b> · ${esc(d.tipo)} · ${esc(d.gravidade)}${d.descricao ? ` — ${esc(d.descricao)}` : ""}</li>`
+  ).join("")}</ul>`;
+}
+
+function fotoSrc(ficha) {
+  if (ficha.fotoBlob) return blobUrl(ficha.id, ficha.fotoBlob);
+  return urlFicheiro(ficha.foto_final);
+}
+
+function cartao(ficha, rever) {
+  const a = ficha.analise || {};
+  const foto = fotoSrc(ficha);
+  const motivos = (ficha.motivos_revisao || []).join(" · ");
+  const incerteza = ficha.incerteza_recorte == null ? "—" : Number(ficha.incerteza_recorte).toFixed(2);
+  return `
+    <article class="cartao" data-id="${esc(ficha.id)}">
+      <img src="${esc(foto)}" alt="${esc(a.titulo_en || ficha.ficheiro_original || "par")}">
+      <div>
+        <h2>${esc(a.titulo_en || ficha.ficheiro_original || "Sem título")}</h2>
+        <p class="meta">${esc(a.marca || "marca?")} · ${esc(a.modelo_provavel || "modelo?")} · ${esc(a.cor || "cor?")} · tamanho ${esc(a.tamanho || "não visível")}</p>
+        <p>${esc(a.estado_geral || "")}</p>
+        ${defeitosHtml(a)}
+        <p class="meta">Confiança da análise ${esc(a.confianca ?? "—")} · incerteza do recorte ${esc(incerteza)}</p>
+        ${motivos ? `<p class="meta">${esc(motivos)}</p>` : ""}
+        <label>Título
+          <input class="texto" data-campo="titulo" value="${esc(a.titulo_en || "")}">
+        </label>
+        <label>Descrição
+          <textarea class="texto" data-campo="descricao" rows="4">${esc(a.descricao_pt || "")}</textarea>
+        </label>
+        <div class="linha-botoes">
+          <button type="button" class="btn pequeno" data-acao="copiar-titulo">Copiar título</button>
+          <button type="button" class="btn pequeno" data-acao="copiar-descricao">Copiar descrição</button>
+          <button type="button" class="btn pequeno" data-acao="guardar-foto">Guardar foto</button>
+          ${rever ? `<button type="button" class="btn pequeno principal" data-acao="aprovar">Aprovar</button>` : ""}
+        </div>
+      </div>
+    </article>`;
+}
+
+function pintarLista(data) {
+  if (aba === "entrada") {
+    const nomes = data.entrada || [];
+    lista.innerHTML = nomes.length
+      ? `<div class="cartao uma-coluna"><div><h2>Fotos novas</h2><ul class="defeitos">${nomes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></div></div>`
+      : `<p class="vazio">Ainda não há fotos na fila.</p>`;
+    return;
+  }
+  const itens = aba === "revisao" ? (data.revisao || []) : (data.prontas || []);
+  lista.innerHTML = itens.length
+    ? itens.map((f) => cartao(f, aba === "revisao")).join("")
+    : `<p class="vazio">${aba === "revisao" ? "Nada à espera de revisão." : "Ainda não há fotos prontas."}</p>`;
+}
+
+async function atualizar() {
+  try {
+    pintar(await lerEstado());
+  } catch (e) {
+    estadoTexto.textContent = "Não consegui falar com o site.";
+  }
+}
+
+async function enviarFicheiros(ficheiros) {
+  const listaF = [...ficheiros].filter((f) => f && f.size);
+  if (!listaF.length) return;
+  aEnviar = true;
+  processar.disabled = true;
+  estadoTexto.textContent = `A guardar ${listaF.length} foto(s)...`;
+  try {
+    if (modo === "servidor") {
+      const payload = [];
+      for (const f of listaF) {
+        const dados = await new Promise((resolve, reject) => {
+          const leitor = new FileReader();
+          leitor.onload = () => resolve(String(leitor.result || "").split(",")[1] || "");
+          leitor.onerror = () => reject(new Error("Não li a foto."));
+          leitor.readAsDataURL(f);
+        });
+        payload.push({ nome: f.name, dados });
+      }
+      const res = await fetch("api/upload", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ficheiros: payload }),
+      });
+      const corpo = await res.json();
+      if (!res.ok || !corpo.ok) estadoTexto.textContent = corpo.erro || "Não consegui guardar as fotos.";
+      else {
+        const n = (corpo.guardados || []).length;
+        const ign = (corpo.ignorados || []).length;
+        estadoTexto.textContent = ign
+          ? `Guardei ${n} foto(s). Ignorei ${ign}.`
+          : `Guardei ${n} foto(s).`;
+      }
+    } else {
+      const corpo = await guardarFila(listaF);
+      const n = corpo.guardados.length;
+      const ign = corpo.ignorados.length;
+      estadoTexto.textContent = ign
+        ? `Guardei ${n} foto(s). Ignorei ${ign} (já estavam).`
+        : `Guardei ${n} foto(s) na fila deste telemóvel.`;
+    }
+  } catch (e) {
+    estadoTexto.textContent = String(e.message || e);
+  }
+  aEnviar = false;
+  await atualizar();
+}
+
+function preencherChaves() {
+  const c = lerChaves();
+  document.getElementById("chave-gemini").value = c.gemini;
+  document.getElementById("chave-photoroom").value = c.photoroom;
+  document.getElementById("chave-sandbox").checked = c.sandbox;
+}
+
+escolher.addEventListener("click", () => input.click());
+tirar.addEventListener("click", () => camara.click());
+input.addEventListener("change", () => {
+  enviarFicheiros(input.files);
+  input.value = "";
+});
+camara.addEventListener("change", () => {
+  enviarFicheiros(camara.files);
+  camara.value = "";
+});
+
+["dragenter", "dragover"].forEach((ev) => {
+  drop.addEventListener(ev, (e) => {
+    e.preventDefault();
+    drop.classList.add("por-cima");
+  });
+});
+["dragleave", "drop"].forEach((ev) => {
+  drop.addEventListener(ev, (e) => {
+    e.preventDefault();
+    drop.classList.remove("por-cima");
+  });
+});
+drop.addEventListener("drop", (e) => enviarFicheiros(e.dataTransfer.files));
+
+document.getElementById("abrir-chaves").addEventListener("click", () => {
+  preencherChaves();
+  dialogoChaves.showModal();
+});
+document.getElementById("fechar-chaves").addEventListener("click", () => dialogoChaves.close());
+formChaves.addEventListener("submit", (e) => {
+  e.preventDefault();
+  gravarChaves({
+    gemini: document.getElementById("chave-gemini").value,
+    photoroom: document.getElementById("chave-photoroom").value,
+    sandbox: document.getElementById("chave-sandbox").checked,
+  });
+  dialogoChaves.close();
+  atualizar();
+});
+
+processar.addEventListener("click", async () => {
+  processar.disabled = true;
+  estadoTexto.textContent = "A começar o processamento...";
+  try {
+    if (modo === "servidor") {
+      const res = await fetch("api/processar", { method: "POST" });
+      const corpo = await res.json().catch(() => ({}));
+      if (!res.ok || corpo.ok === false) {
+        estadoTexto.textContent = corpo.erro || "Não consegui começar.";
+        processar.disabled = false;
+      }
+    } else {
+      await processarTelemovel();
+    }
+  } catch (e) {
+    estadoTexto.textContent = String(e.message || e);
+    processar.disabled = false;
+  }
+  await atualizar();
+});
+
+abas.addEventListener("click", (e) => {
+  const botao = e.target.closest("[data-aba]");
+  if (!botao) return;
+  aba = botao.dataset.aba;
+  abas.querySelectorAll(".aba").forEach((b) => b.classList.toggle("ativa", b === botao));
+  if (ultimo) pintarLista(ultimo);
+});
+
+lista.addEventListener("click", async (e) => {
+  const botao = e.target.closest("[data-acao]");
+  if (!botao) return;
+  const cartaoEl = botao.closest(".cartao");
+  const titulo = cartaoEl.querySelector("[data-campo=titulo]")?.value || "";
+  const descricao = cartaoEl.querySelector("[data-campo=descricao]")?.value || "";
+  if (botao.dataset.acao === "copiar-titulo") {
+    await navigator.clipboard.writeText(titulo);
+    botao.textContent = "Título copiado";
+  }
+  if (botao.dataset.acao === "copiar-descricao") {
+    await navigator.clipboard.writeText(descricao);
+    botao.textContent = "Descrição copiada";
+  }
+  if (botao.dataset.acao === "guardar-foto") {
+    const img = cartaoEl.querySelector("img");
+    if (!img?.src) return;
+    const a = document.createElement("a");
+    a.href = img.src;
+    a.download = `${cartaoEl.dataset.id || "sapatilhas"}.jpg`;
+    a.click();
+  }
+  if (botao.dataset.acao === "aprovar") {
+    botao.disabled = true;
+    try {
+      if (modo === "servidor") {
+        const res = await fetch("api/aprovar", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: cartaoEl.dataset.id }),
+        });
+        const corpo = await res.json().catch(() => ({}));
+        if (!res.ok || corpo.ok === false) throw new Error(corpo.erro || "Não consegui aprovar.");
+      } else {
+        await aprovarLocal(cartaoEl.dataset.id);
+      }
+      aba = "prontas";
+      abas.querySelectorAll(".aba").forEach((b) => b.classList.toggle("ativa", b.dataset.aba === "prontas"));
+      await atualizar();
+    } catch (err) {
+      estadoTexto.textContent = String(err.message || err);
+      botao.disabled = false;
+    }
+  }
+});
+
+async function arranque() {
+  modo = await detetarModo();
+  if (modo === "telemovel") {
+    document.getElementById("ajuda-entrada").textContent =
+      "No telemóvel as fotos ficam neste aparelho. Tira a foto, processa, e guarda o resultado.";
+    const c = lerChaves();
+    if (!c.gemini || !c.photoroom) {
+      preencherChaves();
+      dialogoChaves.showModal();
+    }
+    if (location.protocol === "https:" && "serviceWorker" in navigator) {
+      navigator.serviceWorker.register("sw.js").catch(() => {});
+    }
+  }
+  await atualizar();
+  setInterval(atualizar, 2000);
+}
+
+arranque();

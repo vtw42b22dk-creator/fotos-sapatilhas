@@ -1,0 +1,971 @@
+#!/usr/bin/env python3
+"""Site local para tratar fotos de sapatilhas e gerar a ficha técnica."""
+
+from __future__ import annotations
+
+import base64
+import csv
+import hashlib
+import io
+import json
+import mimetypes
+import os
+import re
+import shutil
+import threading
+import time
+import traceback
+import urllib.parse
+from datetime import datetime, timezone
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import requests
+from PIL import Image, ImageOps
+
+RAIZ = Path(__file__).resolve().parent
+ENTRADA = RAIZ / "entrada"
+SAIDA = RAIZ / "saida"
+REVISAO = SAIDA / "revisao"
+PROCESSADAS = RAIZ / "processadas"
+DADOS = RAIZ / "dados"
+REGISTO = DADOS / "registo.json"
+TRABALHO = DADOS / "trabalho"
+FUNDO = RAIZ / "fundo.jpg"
+CSV_FICHAS = SAIDA / "fichas.csv"
+PORTA = 8765
+
+EXTENSOES = {".jpg", ".jpeg", ".png", ".webp"}
+MODELOS_GEMINI = [
+    "gemini-2.5-flash",
+    "gemini-3.8-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-3.5-flash",
+]
+LIMITE_INCERTEZA = 0.50
+LIMITE_CONFIANCA = 0.55
+TAMANHO_SAIDA = "1200x1600"
+
+PROMPT_GEMINI = """És um avaliador de sapatilhas usadas para anúncios na Vinted.
+Analisa APENAS o que está visível na fotografia original. Não inventes defeitos nem tamanhos.
+Se o tamanho não estiver visível, usa "não visível".
+Sê honesto: se a foto for má, o modelo não for claro, ou houver dúvida, marca revisão humana.
+
+Devolve JSON com:
+- marca
+- modelo_provavel
+- cor (em inglês, curta, ex: "Dark Grey / Orange")
+- tamanho (visível ou "não visível")
+- estado_geral (resumo curto em português)
+- defeitos: lista de {zona, tipo, gravidade, descricao}
+  gravidade só pode ser: baixa, media, alta
+  zona exemplos: biqueira, sola, calcanhar, atacadores, língua, lateral, interior, palmilha
+- confianca: número de 0 a 1
+- precisa_revisao_humana: true se houver defeito grave, dúvida no modelo, foto má, ou estado incerto
+- motivo_revisao: texto curto, ou string vazia
+- titulo_en: título em inglês nesta ordem: cor, marca, modelo, tamanho se visível. Sem preço e sem a palavra "size" se o tamanho não for visível. Exemplo: "Dark Grey Orange Asics Novablast"
+- descricao_pt: descrição curta e honesta em português, 2 a 4 frases, pronta para a Vinted.
+"""
+
+ESQUEMA_GEMINI = {
+    "type": "OBJECT",
+    "properties": {
+        "marca": {"type": "STRING"},
+        "modelo_provavel": {"type": "STRING"},
+        "cor": {"type": "STRING"},
+        "tamanho": {"type": "STRING"},
+        "estado_geral": {"type": "STRING"},
+        "defeitos": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "zona": {"type": "STRING"},
+                    "tipo": {"type": "STRING"},
+                    "gravidade": {"type": "STRING", "enum": ["baixa", "media", "alta"]},
+                    "descricao": {"type": "STRING"},
+                },
+                "required": ["zona", "tipo", "gravidade", "descricao"],
+            },
+        },
+        "confianca": {"type": "NUMBER"},
+        "precisa_revisao_humana": {"type": "BOOLEAN"},
+        "motivo_revisao": {"type": "STRING"},
+        "titulo_en": {"type": "STRING"},
+        "descricao_pt": {"type": "STRING"},
+    },
+    "required": [
+        "marca",
+        "modelo_provavel",
+        "cor",
+        "tamanho",
+        "estado_geral",
+        "defeitos",
+        "confianca",
+        "precisa_revisao_humana",
+        "motivo_revisao",
+        "titulo_en",
+        "descricao_pt",
+    ],
+}
+
+estado_lock = threading.Lock()
+processo_lock = threading.Lock()
+ESTADO = {
+    "a_correr": False,
+    "atual": "",
+    "feitos": 0,
+    "total": 0,
+    "mensagens": [],
+    "erro": "",
+}
+
+
+def agora_iso() -> str:
+    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def carregar_env() -> dict:
+    valores = {}
+    caminho = RAIZ / ".env"
+    if caminho.exists():
+        for linha in caminho.read_text(encoding="utf-8").splitlines():
+            linha = linha.strip()
+            if not linha or linha.startswith("#") or "=" not in linha:
+                continue
+            chave, valor = linha.split("=", 1)
+            valores[chave.strip()] = valor.strip().strip('"').strip("'")
+    for chave in ("GEMINI_API_KEY", "PHOTOROOM_API_KEY", "PHOTOROOM_SANDBOX"):
+        if os.environ.get(chave):
+            valores[chave] = os.environ[chave]
+    sandbox = str(valores.get("PHOTOROOM_SANDBOX", "1")).strip() not in {"0", "false", "nao", "não"}
+    chave_pr = valores.get("PHOTOROOM_API_KEY", "")
+    if sandbox and chave_pr and not chave_pr.startswith("sandbox_"):
+        chave_pr = "sandbox_" + chave_pr
+    valores["PHOTOROOM_API_KEY"] = chave_pr
+    valores["PHOTOROOM_SANDBOX"] = sandbox
+    return valores
+
+
+def garantir_pastas() -> None:
+    for pasta in (ENTRADA, SAIDA, REVISAO, PROCESSADAS, DADOS, TRABALHO):
+        pasta.mkdir(parents=True, exist_ok=True)
+
+
+def ler_registo() -> dict:
+    if not REGISTO.exists():
+        return {"ficheiros": {}}
+    try:
+        data = json.loads(REGISTO.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and isinstance(data.get("ficheiros"), dict):
+            return data
+    except Exception:
+        pass
+    return {"ficheiros": {}}
+
+
+def gravar_registo(registo: dict) -> None:
+    tmp = REGISTO.with_suffix(".tmp")
+    tmp.write_text(json.dumps(registo, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(REGISTO)
+
+
+def hash_ficheiro(caminho: Path) -> str:
+    h = hashlib.sha256()
+    with caminho.open("rb") as f:
+        for bloco in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(bloco)
+    return h.hexdigest()
+
+
+def slug(texto: str) -> str:
+    texto = re.sub(r"[^A-Za-z0-9._-]+", "-", texto).strip("-._")
+    return texto[:60] or "foto"
+
+
+def listar_imagens(pasta: Path) -> list[Path]:
+    if not pasta.exists():
+        return []
+    ficheiros = []
+    for p in sorted(pasta.iterdir()):
+        if p.is_file() and p.suffix.lower() in EXTENSOES:
+            ficheiros.append(p)
+    return ficheiros
+
+
+def acrescentar_msg(texto: str) -> None:
+    with estado_lock:
+        ESTADO["mensagens"].append({"quando": agora_iso(), "texto": texto})
+        ESTADO["mensagens"] = ESTADO["mensagens"][-80:]
+
+
+def imagem_para_jpeg_bytes(caminho: Path, lado_max: int | None = None, qualidade: int = 90) -> bytes:
+    with Image.open(caminho) as img:
+        img = ImageOps.exif_transpose(img)
+        img = img.convert("RGB")
+        if lado_max:
+            img.thumbnail((lado_max, lado_max), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=qualidade, optimize=True)
+        return buf.getvalue()
+
+
+def parse_json_solto(texto: str) -> dict:
+    bruto = (texto or "").strip()
+    tentativas = [bruto]
+    fence = re.search(r"```(?:json)?\s*([\s\S]*?)```", bruto, re.I)
+    if fence:
+        tentativas.append(fence.group(1).strip())
+    bloco = re.search(r"\{[\s\S]*\}", bruto)
+    if bloco:
+        tentativas.append(bloco.group(0))
+    for t in tentativas:
+        try:
+            data = json.loads(t)
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            continue
+    raise ValueError("A resposta da IA não veio em JSON válido.")
+
+
+def gravidade_normalizada(valor: str) -> str:
+    v = str(valor or "").strip().lower()
+    v = v.replace("média", "media").replace("médio", "media")
+    if v in {"baixa", "media", "alta"}:
+        return v
+    if v in {"low", "minor"}:
+        return "baixa"
+    if v in {"medium", "moderate"}:
+        return "media"
+    if v in {"high", "severe", "grave"}:
+        return "alta"
+    return "media"
+
+
+def normalizar_analise(data: dict) -> dict:
+    defeitos = []
+    for item in data.get("defeitos") or []:
+        if not isinstance(item, dict):
+            continue
+        defeitos.append(
+            {
+                "zona": str(item.get("zona") or "não especificada").strip(),
+                "tipo": str(item.get("tipo") or "defeito").strip(),
+                "gravidade": gravidade_normalizada(item.get("gravidade")),
+                "descricao": str(item.get("descricao") or "").strip(),
+            }
+        )
+    try:
+        confianca = float(data.get("confianca"))
+    except Exception:
+        confianca = 0.0
+    confianca = max(0.0, min(1.0, confianca))
+    precisa = bool(data.get("precisa_revisao_humana"))
+    if any(d["gravidade"] == "alta" for d in defeitos):
+        precisa = True
+    if confianca < LIMITE_CONFIANCA:
+        precisa = True
+    return {
+        "marca": str(data.get("marca") or "").strip(),
+        "modelo_provavel": str(data.get("modelo_provavel") or "").strip(),
+        "cor": str(data.get("cor") or "").strip(),
+        "tamanho": str(data.get("tamanho") or "não visível").strip() or "não visível",
+        "estado_geral": str(data.get("estado_geral") or "").strip(),
+        "defeitos": defeitos,
+        "confianca": round(confianca, 3),
+        "precisa_revisao_humana": precisa,
+        "motivo_revisao": str(data.get("motivo_revisao") or "").strip(),
+        "titulo_en": str(data.get("titulo_en") or "").strip(),
+        "descricao_pt": str(data.get("descricao_pt") or "").strip(),
+    }
+
+
+def png_para_jpeg(dados: bytes) -> bytes:
+    with Image.open(io.BytesIO(dados)) as img:
+        if img.mode == "RGBA":
+            base = Image.new("RGB", img.size, (255, 255, 255))
+            base.paste(img, mask=img.getchannel("A"))
+            img = base
+        else:
+            img = img.convert("RGB")
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=92, optimize=True)
+        return buf.getvalue()
+
+
+def analisar_gemini(caminho: Path, env: dict) -> dict:
+    chave = env.get("GEMINI_API_KEY") or ""
+    if not chave:
+        raise RuntimeError("Falta a chave Gemini no ficheiro .env do site.")
+    jpeg = imagem_para_jpeg_bytes(caminho, lado_max=2048, qualidade=88)
+    corpo = {
+        "contents": [
+            {
+                "role": "user",
+                "parts": [
+                    {"text": PROMPT_GEMINI},
+                    {
+                        "inline_data": {
+                            "mime_type": "image/jpeg",
+                            "data": base64.b64encode(jpeg).decode("ascii"),
+                        }
+                    },
+                ],
+            }
+        ],
+        "generationConfig": {
+            "temperature": 0.2,
+            "responseMimeType": "application/json",
+            "responseSchema": ESQUEMA_GEMINI,
+        },
+    }
+    ultimo_erro = "Não consegui analisar a foto com o Gemini."
+    for modelo in MODELOS_GEMINI:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent"
+        for tentativa in range(3):
+            try:
+                res = requests.post(
+                    url,
+                    headers={"Content-Type": "application/json", "x-goog-api-key": chave},
+                    json=corpo,
+                    timeout=90,
+                )
+            except requests.RequestException as e:
+                ultimo_erro = f"Falha de rede no Gemini: {e}"
+                time.sleep(2 * (tentativa + 1))
+                continue
+            if res.status_code == 404:
+                ultimo_erro = f"O modelo {modelo} não está disponível."
+                break
+            if res.status_code in {429, 500, 503}:
+                ultimo_erro = f"Gemini ocupado ({res.status_code})."
+                time.sleep(2 * (tentativa + 1))
+                continue
+            if res.status_code >= 400:
+                try:
+                    msg = res.json().get("error", {}).get("message") or res.text[:180]
+                except Exception:
+                    msg = res.text[:180]
+                ultimo_erro = f"Gemini recusou o pedido: {msg}"
+                if res.status_code in {401, 403}:
+                    raise RuntimeError("A chave Gemini foi recusada. Verifica o ficheiro .env do site.")
+                break
+            data = res.json()
+            partes = (((data.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [])
+            texto = "".join(p.get("text") or "" for p in partes).strip()
+            if not texto:
+                ultimo_erro = "O Gemini não devolveu texto."
+                continue
+            analise = normalizar_analise(parse_json_solto(texto))
+            analise["modelo_gemini"] = modelo
+            return analise
+    raise RuntimeError(ultimo_erro)
+
+
+def tratar_photoroom(caminho: Path, env: dict) -> dict:
+    chave = env.get("PHOTOROOM_API_KEY") or ""
+    if not chave:
+        raise RuntimeError("Falta a chave Photoroom no ficheiro .env do site.")
+    if not FUNDO.exists():
+        raise RuntimeError("Não encontrei o fundo.jpg dentro do site.")
+
+    jpeg = imagem_para_jpeg_bytes(caminho, lado_max=4000, qualidade=92)
+    fundo_bytes = FUNDO.read_bytes()
+    # A Photoroom trata background.imageFile como fundo opaco em PNG.
+    # JPEG com fundo transparente é recusado, por isso pedimos PNG e gravamos JPEG cá.
+    enquadramento = {
+        "removeBackground": "true",
+        "outputSize": TAMANHO_SAIDA,
+        "background.scaling": "fill",
+        "horizontalAlignment": "center",
+        "verticalAlignment": "bottom",
+        "marginLeft": "0.08",
+        "marginRight": "0.08",
+        "marginBottom": "0.11",
+        "marginTop": "0.28",
+        "ignorePaddingAndSnapOnCroppedSides": "false",
+        "export.format": "png",
+    }
+    tentativas = [
+        {
+            "headers": {"x-api-key": chave},
+            "data": {**enquadramento, "shadow.mode": "ai.soft"},
+        },
+        {
+            "headers": {"x-api-key": chave},
+            "data": dict(enquadramento),
+        },
+    ]
+
+    ultimo_erro = "A Photoroom não devolveu a foto tratada."
+    for config in tentativas:
+        for n in range(3):
+            files = {
+                "imageFile": ("foto.jpg", jpeg, "image/jpeg"),
+                "background.imageFile": ("fundo.jpg", fundo_bytes, "image/jpeg"),
+            }
+            try:
+                res = requests.post(
+                    "https://image-api.photoroom.com/v2/edit",
+                    headers=config["headers"],
+                    data=config["data"],
+                    files=files,
+                    timeout=120,
+                )
+            except requests.RequestException as e:
+                ultimo_erro = f"Falha de rede na Photoroom: {e}"
+                time.sleep(2 * (n + 1))
+                continue
+            if res.status_code in {429, 500, 502, 503}:
+                ultimo_erro = f"Photoroom ocupada ({res.status_code})."
+                time.sleep(2 * (n + 1))
+                continue
+            if res.status_code >= 400:
+                try:
+                    payload = res.json()
+                    msg = (
+                        (payload.get("error") or {}).get("message")
+                        or payload.get("detail")
+                        or res.text[:200]
+                    )
+                except Exception:
+                    msg = res.text[:200]
+                ultimo_erro = f"Photoroom recusou o pedido: {msg}"
+                if res.status_code in {401, 402, 403}:
+                    raise RuntimeError(ultimo_erro)
+                break
+            tipo = (res.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            if "json" in tipo:
+                ultimo_erro = "A Photoroom devolveu um erro em vez da imagem."
+                break
+            incerteza_raw = res.headers.get("x-uncertainty-score")
+            try:
+                incerteza = float(incerteza_raw) if incerteza_raw is not None else None
+            except Exception:
+                incerteza = None
+            return {
+                "bytes": png_para_jpeg(res.content),
+                "incerteza": incerteza,
+                "sandbox": bool(env.get("PHOTOROOM_SANDBOX")),
+            }
+    raise RuntimeError(ultimo_erro)
+
+
+def precisa_revisao(analise: dict | None, foto: dict | None, erros: list[str]) -> tuple[bool, list[str]]:
+    motivos = []
+    if erros:
+        motivos.extend(erros)
+    if not analise:
+        motivos.append("A análise da foto falhou.")
+    else:
+        if analise.get("precisa_revisao_humana"):
+            motivos.append(analise.get("motivo_revisao") or "O Gemini pediu revisão humana.")
+        if any(d.get("gravidade") == "alta" for d in analise.get("defeitos") or []):
+            motivos.append("Há pelo menos um defeito grave.")
+        if float(analise.get("confianca") or 0) < LIMITE_CONFIANCA:
+            motivos.append("A confiança da análise é baixa.")
+    if not foto:
+        motivos.append("O recorte da Photoroom falhou.")
+    else:
+        incerteza = foto.get("incerteza")
+        if incerteza is None:
+            motivos.append("A Photoroom não devolveu a confiança do recorte.")
+        elif incerteza < 0:
+            motivos.append("A Photoroom não conseguiu medir a confiança do recorte.")
+        elif incerteza >= LIMITE_INCERTEZA:
+            motivos.append(f"O recorte ficou incerto ({incerteza:.2f}).")
+    # unique preserve order
+    vistos = []
+    for m in motivos:
+        if m and m not in vistos:
+            vistos.append(m)
+    return (len(vistos) > 0, vistos)
+
+
+def caminho_trabalho(digest: str) -> Path:
+    return TRABALHO / f"{digest}.json"
+
+
+def ler_trabalho(digest: str) -> dict:
+    caminho = caminho_trabalho(digest)
+    if not caminho.exists():
+        return {}
+    try:
+        data = json.loads(caminho.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def gravar_trabalho(digest: str, data: dict) -> None:
+    caminho_trabalho(digest).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def escrever_csv(registo: dict) -> None:
+    campos = [
+        "id",
+        "ficheiro_original",
+        "foto_final",
+        "pasta",
+        "marca",
+        "modelo_provavel",
+        "cor",
+        "tamanho",
+        "estado_geral",
+        "titulo_en",
+        "descricao_pt",
+        "confianca",
+        "incerteza_recorte",
+        "precisa_revisao",
+        "motivos_revisao",
+        "defeitos",
+        "processado_em",
+    ]
+    linhas = []
+    for item in registo.get("ficheiros", {}).values():
+        analise = item.get("analise") or {}
+        defeitos = analise.get("defeitos") or []
+        defeitos_txt = " | ".join(
+            f"{d.get('zona')}: {d.get('tipo')} ({d.get('gravidade')})" for d in defeitos
+        )
+        linhas.append(
+            {
+                "id": item.get("id", ""),
+                "ficheiro_original": item.get("ficheiro_original", ""),
+                "foto_final": item.get("foto_final", ""),
+                "pasta": item.get("pasta", ""),
+                "marca": analise.get("marca", ""),
+                "modelo_provavel": analise.get("modelo_provavel", ""),
+                "cor": analise.get("cor", ""),
+                "tamanho": analise.get("tamanho", ""),
+                "estado_geral": analise.get("estado_geral", ""),
+                "titulo_en": analise.get("titulo_en", ""),
+                "descricao_pt": analise.get("descricao_pt", ""),
+                "confianca": analise.get("confianca", ""),
+                "incerteza_recorte": item.get("incerteza_recorte", ""),
+                "precisa_revisao": "sim" if item.get("precisa_revisao") else "nao",
+                "motivos_revisao": " | ".join(item.get("motivos_revisao") or []),
+                "defeitos": defeitos_txt,
+                "processado_em": item.get("processado_em", ""),
+            }
+        )
+    with CSV_FICHAS.open("w", encoding="utf-8-sig", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=campos)
+        writer.writeheader()
+        writer.writerows(linhas)
+
+
+def mover_sem_apagar(origem: Path, destino_pasta: Path) -> Path:
+    destino_pasta.mkdir(parents=True, exist_ok=True)
+    destino = destino_pasta / origem.name
+    if destino.exists():
+        destino = destino_pasta / f"{origem.stem}-{int(time.time())}{origem.suffix}"
+    shutil.move(str(origem), str(destino))
+    return destino
+
+
+def recorte_ok(ficha: dict | None) -> bool:
+    if not ficha:
+        return False
+    if ficha.get("incerteza_recorte") is None:
+        return False
+    if any("Photoroom" in str(e) for e in (ficha.get("erros") or [])):
+        return False
+    foto = str(ficha.get("foto_final") or "")
+    return bool(foto) and "-original" not in Path(foto).name
+
+
+def apagar_se_existe(rel: str | None) -> None:
+    if not rel:
+        return
+    alvo = RAIZ / rel
+    try:
+        if alvo.exists() and alvo.is_file():
+            alvo.unlink()
+    except Exception:
+        pass
+
+
+def processar_ficheiro(caminho: Path, env: dict, registo: dict) -> dict:
+    digest = hash_ficheiro(caminho)
+    existente = (registo.get("ficheiros") or {}).get(digest)
+    if recorte_ok(existente) and existente.get("analise"):
+        acrescentar_msg(f"Ignorei {caminho.name}: esta foto já foi processada.")
+        if caminho.parent == ENTRADA:
+            mover_sem_apagar(caminho, PROCESSADAS)
+        return {"ignorado": True, "ficheiro": caminho.name}
+
+    trabalho = ler_trabalho(digest)
+    if existente and existente.get("analise") and not trabalho.get("analise"):
+        trabalho["analise"] = existente["analise"]
+        gravar_trabalho(digest, trabalho)
+    erros = []
+    analise = trabalho.get("analise")
+    foto_info = None
+    foto_bytes = None
+
+    if not analise:
+        acrescentar_msg(f"A analisar {caminho.name} com o Gemini...")
+        try:
+            analise = analisar_gemini(caminho, env)
+            trabalho["analise"] = analise
+            gravar_trabalho(digest, trabalho)
+        except Exception as e:
+            erros.append(str(e))
+            analise = None
+
+    foto_guardada = TRABALHO / f"{digest}.jpg"
+    if foto_guardada.exists() and trabalho.get("photoroom_ok"):
+        foto_bytes = foto_guardada.read_bytes()
+        foto_info = {"incerteza": trabalho.get("incerteza"), "sandbox": trabalho.get("sandbox")}
+    else:
+        acrescentar_msg(f"A tratar {caminho.name} na Photoroom (sandbox)...")
+        try:
+            resultado = tratar_photoroom(caminho, env)
+            foto_bytes = resultado["bytes"]
+            foto_info = resultado
+            foto_guardada.write_bytes(foto_bytes)
+            trabalho["photoroom_ok"] = True
+            trabalho["incerteza"] = resultado.get("incerteza")
+            trabalho["sandbox"] = resultado.get("sandbox")
+            gravar_trabalho(digest, trabalho)
+        except Exception as e:
+            erros.append(str(e))
+            foto_bytes = None
+            foto_info = None
+
+    if not analise and not foto_bytes:
+        acrescentar_msg(f"{caminho.name} ficou na pasta entrada. Nada foi gasto com sucesso: {' '.join(erros)}")
+        return {"erro": True, "ficheiro": caminho.name, "erros": erros}
+
+    revisao, motivos = precisa_revisao(analise, foto_info, erros)
+    pasta_destino = REVISAO if revisao else SAIDA
+    ident = (existente or {}).get("id") or f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{digest[:8]}-{slug(caminho.stem)}"
+    if existente:
+        apagar_se_existe(existente.get("foto_final"))
+        apagar_se_existe(existente.get("ficha"))
+    foto_final_rel = ""
+    if foto_bytes:
+        foto_final = pasta_destino / f"{ident}.jpg"
+        foto_final.write_bytes(foto_bytes)
+        foto_final_rel = str(foto_final.relative_to(RAIZ)).replace("\\", "/")
+    else:
+        # Guarda a original na revisão para poderes ver o par à mão.
+        copia = pasta_destino / f"{ident}-original{caminho.suffix.lower()}"
+        shutil.copy2(caminho, copia)
+        foto_final_rel = str(copia.relative_to(RAIZ)).replace("\\", "/")
+
+    ficha = {
+        "id": ident,
+        "hash": digest,
+        "ficheiro_original": caminho.name,
+        "foto_final": foto_final_rel,
+        "pasta": "saida/revisao" if revisao else "saida",
+        "precisa_revisao": revisao,
+        "motivos_revisao": motivos,
+        "incerteza_recorte": None if not foto_info else foto_info.get("incerteza"),
+        "sandbox": bool(env.get("PHOTOROOM_SANDBOX")),
+        "analise": analise or {},
+        "erros": erros,
+        "processado_em": agora_iso(),
+    }
+    if caminho.parent.resolve() == PROCESSADAS.resolve():
+        destino_original = caminho
+    else:
+        destino_original = mover_sem_apagar(caminho, PROCESSADAS)
+    ficha["original_guardada"] = str(destino_original.relative_to(RAIZ)).replace("\\", "/")
+    ficha_path = pasta_destino / f"{ident}.json"
+    ficha["ficha"] = str(ficha_path.relative_to(RAIZ)).replace("\\", "/")
+    ficha_path.write_text(json.dumps(ficha, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    registo.setdefault("ficheiros", {})[digest] = ficha
+    gravar_registo(registo)
+    escrever_csv(registo)
+    try:
+        caminho_trabalho(digest).unlink(missing_ok=True)
+        foto_guardada.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+    if revisao:
+        acrescentar_msg(f"{caminho.name} ficou em saida/revisao para confirmares.")
+    else:
+        acrescentar_msg(f"{caminho.name} ficou pronto em saida/.")
+    return ficha
+
+
+def processar_novas() -> None:
+    with processo_lock:
+        try:
+            env = carregar_env()
+            garantir_pastas()
+            if not env.get("GEMINI_API_KEY") or not env.get("PHOTOROOM_API_KEY"):
+                with estado_lock:
+                    ESTADO["erro"] = "Faltam as chaves no ficheiro .env do site."
+                return
+            if not FUNDO.exists():
+                with estado_lock:
+                    ESTADO["erro"] = "Falta o fundo.jpg dentro do site."
+                return
+
+            registo = ler_registo()
+            ficheiros = listar_imagens(ENTRADA)
+            hashes_fila = {hash_ficheiro(p) for p in ficheiros}
+            for digest, ficha in (registo.get("ficheiros") or {}).items():
+                if recorte_ok(ficha) and ficha.get("analise"):
+                    continue
+                original = None
+                if ficha.get("original_guardada"):
+                    cand = RAIZ / ficha["original_guardada"]
+                    if cand.exists():
+                        original = cand
+                if original is None and ficha.get("ficheiro_original"):
+                    cand = PROCESSADAS / ficha["ficheiro_original"]
+                    if cand.exists():
+                        original = cand
+                if original is not None and digest not in hashes_fila:
+                    ficheiros.append(original)
+                    hashes_fila.add(digest)
+            with estado_lock:
+                ESTADO["a_correr"] = True
+                ESTADO["feitos"] = 0
+                ESTADO["total"] = len(ficheiros)
+                ESTADO["atual"] = ""
+                ESTADO["erro"] = ""
+            if not ficheiros:
+                acrescentar_msg("Não há fotos novas na pasta entrada do site.")
+                return
+
+            acrescentar_msg(f"Encontrei {len(ficheiros)} foto(s) para tratar.")
+            for i, caminho in enumerate(ficheiros, start=1):
+                with estado_lock:
+                    ESTADO["atual"] = caminho.name
+                    ESTADO["feitos"] = i - 1
+                try:
+                    processar_ficheiro(caminho, env, registo)
+                    registo = ler_registo()
+                except Exception as e:
+                    acrescentar_msg(f"Erro em {caminho.name}: {e}")
+                    traceback.print_exc()
+                with estado_lock:
+                    ESTADO["feitos"] = i
+        finally:
+            with estado_lock:
+                ESTADO["a_correr"] = False
+                ESTADO["atual"] = ""
+            acrescentar_msg("Processamento terminado.")
+
+
+def resumo_site() -> dict:
+    garantir_pastas()
+    env = carregar_env()
+    registo = ler_registo()
+    fichas = list(registo.get("ficheiros", {}).values())
+    fichas.sort(key=lambda x: x.get("processado_em") or "", reverse=True)
+    with estado_lock:
+        estado = dict(ESTADO)
+        estado["mensagens"] = list(ESTADO["mensagens"])
+    return {
+        "ok": True,
+        "sandbox": bool(env.get("PHOTOROOM_SANDBOX")),
+        "tem_gemini": bool(env.get("GEMINI_API_KEY")),
+        "tem_photoroom": bool(env.get("PHOTOROOM_API_KEY")),
+        "fundo": FUNDO.exists(),
+        "entrada": [p.name for p in listar_imagens(ENTRADA)],
+        "prontas": [f for f in fichas if not f.get("precisa_revisao")],
+        "revisao": [f for f in fichas if f.get("precisa_revisao")],
+        "total_processadas": len(fichas),
+        "estado": estado,
+        "pastas": {
+            "entrada": "entrada",
+            "saida": "saida",
+            "revisao": "saida/revisao",
+            "processadas": "processadas",
+            "fundo": "fundo.jpg",
+        },
+    }
+
+
+def caminho_seguro(rel: str) -> Path | None:
+    rel = urllib.parse.unquote(rel or "").replace("\\", "/").lstrip("/")
+    if not rel or ".." in Path(rel).parts:
+        return None
+    alvo = (RAIZ / rel).resolve()
+    try:
+        alvo.relative_to(RAIZ)
+    except ValueError:
+        return None
+    if not alvo.exists() or not alvo.is_file():
+        return None
+    return alvo
+
+
+def aprovar_revisao(ident: str) -> dict:
+    registo = ler_registo()
+    alvo = None
+    digest = None
+    for h, item in registo.get("ficheiros", {}).items():
+        if item.get("id") == ident:
+            alvo = item
+            digest = h
+            break
+    if not alvo:
+        raise RuntimeError("Não encontrei essa ficha.")
+    if not alvo.get("precisa_revisao"):
+        return alvo
+
+    for chave in ("foto_final", "ficha"):
+        rel = alvo.get(chave)
+        if not rel:
+            continue
+        origem = RAIZ / rel
+        if origem.exists():
+            destino = SAIDA / origem.name
+            if destino.exists():
+                destino = SAIDA / f"{origem.stem}-aprovada{origem.suffix}"
+            shutil.move(str(origem), str(destino))
+            alvo[chave] = str(destino.relative_to(RAIZ)).replace("\\", "/")
+
+    alvo["precisa_revisao"] = False
+    alvo["pasta"] = "saida"
+    alvo["aprovado_em"] = agora_iso()
+    if alvo.get("ficha"):
+        ficha_path = RAIZ / alvo["ficha"]
+        ficha_path.write_text(json.dumps(alvo, ensure_ascii=False, indent=2), encoding="utf-8")
+    registo["ficheiros"][digest] = alvo
+    gravar_registo(registo)
+    escrever_csv(registo)
+    acrescentar_msg(f"Aprovaste {alvo.get('ficheiro_original')}.")
+    return alvo
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=str(RAIZ), **kwargs)
+
+    def log_message(self, format, *args):
+        print("[%s] %s" % (self.log_date_time_string(), format % args))
+
+    def _json(self, codigo: int, payload: dict) -> None:
+        corpo = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(codigo)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(corpo)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(corpo)
+
+    def _ler_json(self) -> dict:
+        tamanho = int(self.headers.get("Content-Length") or 0)
+        if tamanho <= 0:
+            return {}
+        bruto = self.rfile.read(tamanho)
+        if not bruto:
+            return {}
+        return json.loads(bruto.decode("utf-8"))
+
+    def do_GET(self):
+        parsed = urllib.parse.urlparse(self.path)
+        nome = parsed.path.lower()
+        if nome.endswith(".env") or "/.env" in nome or nome.endswith(".py"):
+            self._json(404, {"ok": False, "erro": "Ficheiro não encontrado."})
+            return
+        if parsed.path == "/api/estado":
+            self._json(200, resumo_site())
+            return
+        if parsed.path == "/api/ficheiro":
+            qs = urllib.parse.parse_qs(parsed.query)
+            alvo = caminho_seguro((qs.get("p") or [""])[0])
+            if not alvo:
+                self._json(404, {"ok": False, "erro": "Ficheiro não encontrado."})
+                return
+            tipo = mimetypes.guess_type(str(alvo))[0] or "application/octet-stream"
+            dados = alvo.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", tipo)
+            self.send_header("Content-Length", str(len(dados)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(dados)
+            return
+        if parsed.path in {"/", "/index.html"}:
+            self.path = "/index.html"
+        return super().do_GET()
+
+    def do_POST(self):
+        parsed = urllib.parse.urlparse(self.path)
+        try:
+            if parsed.path == "/api/upload":
+                self._upload()
+                return
+            if parsed.path == "/api/processar":
+                self._processar()
+                return
+            if parsed.path == "/api/aprovar":
+                dados = self._ler_json()
+                ficha = aprovar_revisao(str(dados.get("id") or ""))
+                self._json(200, {"ok": True, "ficha": ficha})
+                return
+            self._json(404, {"ok": False, "erro": "Rota desconhecida."})
+        except Exception as e:
+            self._json(400, {"ok": False, "erro": str(e)})
+
+    def _upload(self):
+        dados = self._ler_json()
+        ficheiros = dados.get("ficheiros") or []
+        if not isinstance(ficheiros, list) or not ficheiros:
+            raise RuntimeError("Não recebi nenhuma foto.")
+        garantir_pastas()
+        guardados = []
+        ignorados = []
+        registo = ler_registo()
+        for item in ficheiros:
+            nome = Path(str(item.get("nome") or "foto.jpg")).name
+            ext = Path(nome).suffix.lower()
+            if ext not in EXTENSOES:
+                ignorados.append({"nome": nome, "motivo": "Formato não suportado."})
+                continue
+            bruto = base64.b64decode(item.get("dados") or "")
+            if not bruto:
+                ignorados.append({"nome": nome, "motivo": "Ficheiro vazio."})
+                continue
+            digest = hashlib.sha256(bruto).hexdigest()
+            if digest in registo.get("ficheiros", {}):
+                ignorados.append({"nome": nome, "motivo": "Esta foto já foi processada."})
+                continue
+            destino = ENTRADA / nome
+            if destino.exists():
+                destino = ENTRADA / f"{Path(nome).stem}-{digest[:6]}{ext}"
+            destino.write_bytes(bruto)
+            guardados.append(destino.name)
+        self._json(200, {"ok": True, "guardados": guardados, "ignorados": ignorados})
+
+    def _processar(self):
+        with estado_lock:
+            if ESTADO["a_correr"]:
+                self._json(200, {"ok": True, "ja_estava": True})
+                return
+            ESTADO["a_correr"] = True
+            ESTADO["erro"] = ""
+        threading.Thread(target=processar_novas, daemon=True).start()
+        self._json(200, {"ok": True, "iniciado": True})
+
+
+def main() -> None:
+    garantir_pastas()
+    if not REGISTO.exists():
+        gravar_registo({"ficheiros": {}})
+    servidor = ThreadingHTTPServer(("127.0.0.1", PORTA), Handler)
+    print(f"Site das fotos: http://127.0.0.1:{PORTA}")
+    print("Pastas dentro do site: entrada/, saida/, saida/revisao/, processadas/")
+    print("Deixa esta janela aberta enquanto usas o site.")
+    try:
+        servidor.serve_forever()
+    except KeyboardInterrupt:
+        print("\nSite fechado.")
+        servidor.server_close()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,26 @@
+FOTOS DAS SAPATILHAS
+====================
+
+1. Faz duplo clique em abrir.bat
+2. O site abre em http://127.0.0.1:8765
+3. Larga as fotos originais no site, ou copia-as para a pasta entrada (dentro desta pasta do site)
+4. Carrega em "Processar fotos novas"
+
+O que o site faz
+- Lê só as fotos novas
+- Envia a foto original ao Gemini e cria a ficha (modelo, cor, estado, defeitos, título e descrição)
+- Envia a mesma foto à Photoroom em modo Sandbox, com o fundo.jpg deste site
+- Guarda a foto tratada e a ficha em saida/
+- Se o recorte for incerto ou houver defeito grave / dúvida, guarda em saida/revisao/
+- Move a original para processadas/ para nunca gastar créditos duas vezes na mesma foto
+
+Pastas (todas dentro deste site)
+- entrada/          fotos novas
+- saida/            fotos prontas + fichas JSON + fichas.csv
+- saida/revisao/    pares para confirmares à mão
+- processadas/      originais já usadas
+- fundo.jpg         fundo fixo
+
+Sandbox
+O modo Sandbox da Photoroom é gratuito para testes e coloca uma marca de água.
+Quando quiseres fotos finais sem marca de água, troca a chave no .env e põe PHOTOROOM_SANDBOX=0.
