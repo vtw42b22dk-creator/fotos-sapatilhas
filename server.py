@@ -52,24 +52,23 @@ MODELOS_GEMINI_IMAGEM = [
 LIMITE_CONFIANCA = 0.55
 
 PROMPT_GEMINI = """És um avaliador de sapatilhas usadas para anúncios na Vinted.
-Analisa APENAS o que está visível na fotografia original. Não inventes defeitos nem tamanhos.
-Se o tamanho não estiver visível, usa "não visível".
-Sê honesto: se a foto for má, o modelo não for claro, ou houver dúvida, marca revisão humana.
+Analisa APENAS o que está visível na fotografia original. Não inventes marca, modelo, cores nem tamanho.
+O tamanho NÃO vem da foto: o utilizador indica-o depois. Não escrevas título nem descrição.
 
 Devolve JSON com:
-- marca
-- modelo_provavel
-- cor (em inglês, curta, ex: "Dark Grey / Orange")
-- tamanho (visível ou "não visível")
-- estado_geral (resumo curto em português)
-- defeitos: lista de {zona, tipo, gravidade, descricao}
-  gravidade só pode ser: baixa, media, alta
-  zona exemplos: biqueira, sola, calcanhar, atacadores, língua, lateral, interior, palmilha
+- marca (ex: "New Balance", "Asics")
+- modelo_provavel (ex: "FuelCell Rebel v5", "Novablast")
+- tipo_en: quase sempre "Running Shoes"
+- cor_en: cores visíveis em inglês, sem barras. Upper primeiro; inclui a sola se contrastar. Ex: "Beige Brown" ou "Grey Orange"
+- cor_pt: cores do upper em português, minúsculas, com "e" se forem duas. Ex: "bege e castanho" ou "cinzento"
+- sola_pt: cor da sola em português SE for claramente diferente do upper (ex: "creme", "laranja"). Senão string vazia.
+- leveza: "muito" ou "super"
+- estado_geral: resumo curto em português
+- defeitos: lista de {zona, tipo, gravidade, descricao}; gravidade só: baixa, media, alta
 - confianca: número de 0 a 1
-- precisa_revisao_humana: true se houver defeito grave, dúvida no modelo, foto má, ou estado incerto
+- precisa_revisao_humana: true se o modelo for duvidoso ou a foto for má
 - motivo_revisao: texto curto, ou string vazia
-- titulo_en: título em inglês nesta ordem: cor, marca, modelo, tamanho se visível. Sem preço e sem a palavra "size" se o tamanho não for visível. Exemplo: "Dark Grey Orange Asics Novablast"
-- descricao_pt: descrição curta e honesta em português, 2 a 4 frases, pronta para a Vinted.
+Usa acentos portugueses normais (ç, ã, ão, é).
 """
 
 PROMPT_CENA = """Image 1 is the pair of sneakers to list. Keep their exact real identity: colors, materials, logos, mesh, sole, shape and any visible wear. Do not turn them into a different model or brand.
@@ -167,7 +166,7 @@ def acrescentar_gasto(modelo: str, usage: dict | None, foto: bool) -> float:
 
 
 def ler_opcoes() -> dict:
-    data = {"corrigir_defeitos": False}
+    data = {"corrigir_defeitos": False, "tamanho": ""}
     if OPCOES.exists():
         try:
             lido = json.loads(OPCOES.read_text(encoding="utf-8"))
@@ -200,8 +199,11 @@ ESQUEMA_GEMINI = {
     "properties": {
         "marca": {"type": "STRING"},
         "modelo_provavel": {"type": "STRING"},
-        "cor": {"type": "STRING"},
-        "tamanho": {"type": "STRING"},
+        "tipo_en": {"type": "STRING"},
+        "cor_en": {"type": "STRING"},
+        "cor_pt": {"type": "STRING"},
+        "sola_pt": {"type": "STRING"},
+        "leveza": {"type": "STRING", "enum": ["muito", "super"]},
         "estado_geral": {"type": "STRING"},
         "defeitos": {
             "type": "ARRAY",
@@ -219,21 +221,20 @@ ESQUEMA_GEMINI = {
         "confianca": {"type": "NUMBER"},
         "precisa_revisao_humana": {"type": "BOOLEAN"},
         "motivo_revisao": {"type": "STRING"},
-        "titulo_en": {"type": "STRING"},
-        "descricao_pt": {"type": "STRING"},
     },
     "required": [
         "marca",
         "modelo_provavel",
-        "cor",
-        "tamanho",
+        "tipo_en",
+        "cor_en",
+        "cor_pt",
+        "sola_pt",
+        "leveza",
         "estado_geral",
         "defeitos",
         "confianca",
         "precisa_revisao_humana",
         "motivo_revisao",
-        "titulo_en",
-        "descricao_pt",
     ],
 }
 
@@ -372,6 +373,36 @@ def corrigir_utf8(texto: str) -> str:
     return t
 
 
+def limpar_cor_en(texto: str) -> str:
+    t = re.sub(r"\s*/\s*", " ", str(texto or ""))
+    t = re.sub(r"[,]+", " ", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def montar_textos(analise: dict, tamanho: str) -> dict:
+    marca = str(analise.get("marca") or "").strip()
+    modelo = str(analise.get("modelo_provavel") or "").strip()
+    tipo = str(analise.get("tipo_en") or "Running Shoes").strip() or "Running Shoes"
+    cor_en = limpar_cor_en(analise.get("cor_en") or analise.get("cor") or "")
+    cor_pt = str(analise.get("cor_pt") or "").strip()
+    sola = str(analise.get("sola_pt") or "").strip()
+    leveza = "super" if str(analise.get("leveza") or "").strip().lower() == "super" else "muito"
+    tam = str(tamanho or "").strip()
+    titulo = " ".join(p for p in (marca, modelo, tipo, cor_en) if p)
+    descricao = f"Sapatilhas {marca} {modelo} em {cor_pt or cor_en.lower()}"
+    if sola:
+        descricao += f" com sola {sola}"
+    descricao += f". Modelo {leveza} leve, confortável e em excelente estado de conservação."
+    if tam:
+        descricao += f" Tamanho {tam}."
+    return {
+        "titulo_en": titulo,
+        "descricao_pt": descricao,
+        "tamanho": tam,
+        "cor": cor_en,
+    }
+
+
 def gravidade_normalizada(valor: str) -> str:
     v = str(valor or "").strip().lower()
     v = v.replace("média", "media").replace("médio", "media")
@@ -409,19 +440,26 @@ def normalizar_analise(data: dict) -> dict:
         precisa = True
     if confianca < LIMITE_CONFIANCA:
         precisa = True
-    return {
+    base = {
         "marca": corrigir_utf8(str(data.get("marca") or "").strip()),
         "modelo_provavel": corrigir_utf8(str(data.get("modelo_provavel") or "").strip()),
-        "cor": corrigir_utf8(str(data.get("cor") or "").strip()),
-        "tamanho": corrigir_utf8(str(data.get("tamanho") or "não visível").strip()) or "não visível",
+        "tipo_en": corrigir_utf8(str(data.get("tipo_en") or "Running Shoes").strip()) or "Running Shoes",
+        "cor_en": limpar_cor_en(corrigir_utf8(str(data.get("cor_en") or data.get("cor") or "").strip())),
+        "cor_pt": corrigir_utf8(str(data.get("cor_pt") or "").strip()),
+        "sola_pt": corrigir_utf8(str(data.get("sola_pt") or "").strip()),
+        "leveza": "super" if str(data.get("leveza") or "").strip().lower() == "super" else "muito",
+        "cor": limpar_cor_en(corrigir_utf8(str(data.get("cor_en") or data.get("cor") or "").strip())),
+        "tamanho": "",
         "estado_geral": corrigir_utf8(str(data.get("estado_geral") or "").strip()),
         "defeitos": defeitos,
         "confianca": round(confianca, 3),
         "precisa_revisao_humana": precisa,
         "motivo_revisao": corrigir_utf8(str(data.get("motivo_revisao") or "").strip()),
-        "titulo_en": corrigir_utf8(str(data.get("titulo_en") or "").strip()),
-        "descricao_pt": corrigir_utf8(str(data.get("descricao_pt") or "").strip()),
+        "titulo_en": "",
+        "descricao_pt": "",
     }
+    base.update(montar_textos(base, ""))
+    return base
 
 
 def png_para_jpeg(dados: bytes) -> bytes:
@@ -743,6 +781,8 @@ def processar_ficheiro(caminho: Path, env: dict, registo: dict) -> dict:
     acrescentar_msg(f"A analisar {caminho.name} com o Gemini...")
     try:
         analise = analisar_gemini(caminho, env)
+        if analise:
+            analise.update(montar_textos(analise, str(opcoes.get("tamanho") or "")))
     except Exception as e:
         erros.append(str(e))
         analise = None
@@ -1082,6 +1122,8 @@ class Handler(SimpleHTTPRequestHandler):
                 opcoes = ler_opcoes()
                 if "corrigir_defeitos" in dados:
                     opcoes["corrigir_defeitos"] = bool(dados.get("corrigir_defeitos"))
+                if "tamanho" in dados:
+                    opcoes["tamanho"] = str(dados.get("tamanho") or "").strip()
                 gravar_opcoes(opcoes)
                 self._json(200, {"ok": True, "opcoes": opcoes})
                 return
@@ -1103,10 +1145,19 @@ class Handler(SimpleHTTPRequestHandler):
         ficheiros = dados.get("ficheiros") or []
         if not isinstance(ficheiros, list) or not ficheiros:
             raise RuntimeError("Não recebi nenhuma foto.")
+        so_primeira = bool(dados.get("so_primeira"))
+        if so_primeira and len(ficheiros) > 1:
+            extras_n = len(ficheiros) - 1
+            ficheiros = ficheiros[:1]
+        else:
+            extras_n = 0
+        if dados.get("tamanho"):
+            opcoes = ler_opcoes()
+            opcoes["tamanho"] = str(dados.get("tamanho") or "").strip()
+            gravar_opcoes(opcoes)
         garantir_pastas()
         guardados = []
         ignorados = []
-        registo = ler_registo()
         for item in ficheiros:
             nome = Path(str(item.get("nome") or "foto.jpg")).name
             ext = Path(nome).suffix.lower()
@@ -1123,6 +1174,11 @@ class Handler(SimpleHTTPRequestHandler):
                 destino = ENTRADA / f"{Path(nome).stem}-{digest[:6]}{ext}"
             destino.write_bytes(bruto)
             guardados.append(destino.name)
+        if extras_n:
+            ignorados.append({
+                "nome": f"{extras_n} extra(s)",
+                "motivo": "Só a primeira foto vai para o fundo. As outras ficam de fora neste modo local.",
+            })
         self._json(200, {"ok": True, "guardados": guardados, "ignorados": ignorados})
 
     def _processar(self):

@@ -4,6 +4,7 @@ const KEYS = {
   sandbox: "fotos_sapatilhas_sandbox_v2",
   modo: "fotos_sapatilhas_modo_defeitos",
   gastos: "fotos_sapatilhas_gastos_v1",
+  tamanho: "fotos_sapatilhas_tamanho",
 };
 
 const MODELOS_GEMINI = [
@@ -21,24 +22,23 @@ const DB_NOME = "fotos-sapatilhas";
 const DB_VER = 1;
 
 const PROMPT_GEMINI = `És um avaliador de sapatilhas usadas para anúncios na Vinted.
-Analisa APENAS o que está visível na fotografia original. Não inventes defeitos nem tamanhos.
-Se o tamanho não estiver visível, usa "não visível".
-Sê honesto: se a foto for má, o modelo não for claro, ou houver dúvida, marca revisão humana.
+Analisa APENAS o que está visível na fotografia original. Não inventes marca, modelo, cores nem tamanho.
+O tamanho NÃO vem da foto: o utilizador indica-o depois. Não escrevas título nem descrição.
 
 Devolve JSON com:
-- marca
-- modelo_provavel
-- cor (em inglês, curta, ex: "Dark Grey / Orange")
-- tamanho (visível ou "não visível")
-- estado_geral (resumo curto em português)
-- defeitos: lista de {zona, tipo, gravidade, descricao}
-  gravidade só pode ser: baixa, media, alta
+- marca (ex: "New Balance", "Asics")
+- modelo_provavel (ex: "FuelCell Rebel v5", "Novablast")
+- tipo_en: quase sempre "Running Shoes"
+- cor_en: cores visíveis em inglês, sem barras. Upper primeiro; inclui a sola se contrastar. Ex: "Beige Brown" ou "Grey Orange"
+- cor_pt: cores do upper em português, minúsculas, com "e" se forem duas. Ex: "bege e castanho" ou "cinzento"
+- sola_pt: cor da sola em português SE for claramente diferente do upper (ex: "creme", "laranja"). Senão string vazia.
+- leveza: "muito" ou "super"
+- estado_geral: resumo curto em português
+- defeitos: lista de {zona, tipo, gravidade, descricao}; gravidade só: baixa, media, alta
 - confianca: número de 0 a 1
-- precisa_revisao_humana: true se houver defeito grave, dúvida no modelo, foto má, ou estado incerto
+- precisa_revisao_humana: true se o modelo for duvidoso ou a foto for má
 - motivo_revisao: texto curto, ou string vazia
-- titulo_en: título em inglês nesta ordem: cor, marca, modelo, tamanho se visível. Sem preço.
-- descricao_pt: descrição curta e honesta em português, 2 a 4 frases, pronta para a Vinted.
-Usa acentos portugueses normais (ç, ã, ão, é). Nunca escrevas Ã§, Ã£o nem Ã©.`;
+Usa acentos portugueses normais (ç, ã, ão, é).`;
 
 const PROMPT_CENA = `Image 1 is the pair of sneakers to list. Keep their exact real identity: colors, materials, logos, mesh, sole, shape and any visible wear. Do not turn them into a different model or brand.
 
@@ -74,6 +74,49 @@ function lerModoDefeitos() {
 
 function gravarModoDefeitos(modo) {
   localStorage.setItem(KEYS.modo, modo === "corrigir" ? "corrigir" : "copiar");
+}
+
+function lerTamanho() {
+  const el = document.getElementById("tamanho-anuncio");
+  const doCampo = String(el?.value || "").trim();
+  return doCampo || localStorage.getItem(KEYS.tamanho) || "";
+}
+
+function gravarTamanho(valor) {
+  const limpo = String(valor || "").trim();
+  localStorage.setItem(KEYS.tamanho, limpo);
+  const el = document.getElementById("tamanho-anuncio");
+  if (el && limpo) el.value = limpo;
+}
+
+function limparCorEn(texto) {
+  return String(texto || "")
+    .replace(/\s*\/\s*/g, " ")
+    .replace(/[,]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function montarTextos(analise, tamanho) {
+  const marca = String(analise?.marca || "").trim();
+  const modelo = String(analise?.modelo_provavel || "").trim();
+  const tipo = String(analise?.tipo_en || "Running Shoes").trim() || "Running Shoes";
+  const corEn = limparCorEn(analise?.cor_en || analise?.cor || "");
+  const corPt = String(analise?.cor_pt || "").trim();
+  const sola = String(analise?.sola_pt || "").trim();
+  const leveza = String(analise?.leveza || "").toLowerCase() === "super" ? "super" : "muito";
+  const tam = String(tamanho || "").trim();
+  const titulo = [marca, modelo, tipo, corEn].filter(Boolean).join(" ");
+  let descricao = `Sapatilhas ${marca} ${modelo} em ${corPt || corEn.toLowerCase()}`;
+  if (sola) descricao += ` com sola ${sola}`;
+  descricao += `. Modelo ${leveza} leve, confortável e em excelente estado de conservação.`;
+  if (tam) descricao += ` Tamanho ${tam}.`;
+  return {
+    titulo_en: titulo,
+    descricao_pt: descricao,
+    tamanho: tam || analise?.tamanho || "",
+    cor: corEn,
+  };
 }
 
 function promptCena({ corrigirDefeitos, pedido, temFotoAtual } = {}) {
@@ -157,8 +200,11 @@ const ESQUEMA_GEMINI = {
   properties: {
     marca: { type: "STRING" },
     modelo_provavel: { type: "STRING" },
-    cor: { type: "STRING" },
-    tamanho: { type: "STRING" },
+    tipo_en: { type: "STRING" },
+    cor_en: { type: "STRING" },
+    cor_pt: { type: "STRING" },
+    sola_pt: { type: "STRING" },
+    leveza: { type: "STRING", enum: ["muito", "super"] },
     estado_geral: { type: "STRING" },
     defeitos: {
       type: "ARRAY",
@@ -176,21 +222,20 @@ const ESQUEMA_GEMINI = {
     confianca: { type: "NUMBER" },
     precisa_revisao_humana: { type: "BOOLEAN" },
     motivo_revisao: { type: "STRING" },
-    titulo_en: { type: "STRING" },
-    descricao_pt: { type: "STRING" },
   },
   required: [
     "marca",
     "modelo_provavel",
-    "cor",
-    "tamanho",
+    "tipo_en",
+    "cor_en",
+    "cor_pt",
+    "sola_pt",
+    "leveza",
     "estado_geral",
     "defeitos",
     "confianca",
     "precisa_revisao_humana",
     "motivo_revisao",
-    "titulo_en",
-    "descricao_pt",
   ],
 };
 
@@ -370,19 +415,25 @@ function normalizarAnalise(data) {
   let precisa = Boolean(data.precisa_revisao_humana);
   if (defeitos.some((d) => d.gravidade === "alta")) precisa = true;
   if (confianca < LIMITE_CONFIANCA) precisa = true;
-  return {
+  const base = {
     marca: corrigirUtf8(String(data.marca || "").trim()),
     modelo_provavel: corrigirUtf8(String(data.modelo_provavel || "").trim()),
-    cor: corrigirUtf8(String(data.cor || "").trim()),
-    tamanho: corrigirUtf8(String(data.tamanho || "não visível").trim()) || "não visível",
+    tipo_en: corrigirUtf8(String(data.tipo_en || "Running Shoes").trim()) || "Running Shoes",
+    cor_en: limparCorEn(corrigirUtf8(String(data.cor_en || data.cor || "").trim())),
+    cor_pt: corrigirUtf8(String(data.cor_pt || "").trim()),
+    sola_pt: corrigirUtf8(String(data.sola_pt || "").trim()),
+    leveza: String(data.leveza || "muito").toLowerCase() === "super" ? "super" : "muito",
+    cor: limparCorEn(corrigirUtf8(String(data.cor_en || data.cor || "").trim())),
+    tamanho: "",
     estado_geral: corrigirUtf8(String(data.estado_geral || "").trim()),
     defeitos,
     confianca: Math.round(confianca * 1000) / 1000,
     precisa_revisao_humana: precisa,
     motivo_revisao: corrigirUtf8(String(data.motivo_revisao || "").trim()),
-    titulo_en: corrigirUtf8(String(data.titulo_en || "").trim()),
-    descricao_pt: corrigirUtf8(String(data.descricao_pt || "").trim()),
+    titulo_en: "",
+    descricao_pt: "",
   };
+  return { ...base, ...montarTextos(base, "") };
 }
 
 async function paraJpeg(blob, ladoMax, qualidade) {
@@ -610,17 +661,26 @@ async function guardarFila(ficheiros) {
   const listaF = [...ficheiros].filter((f) => f && f.size);
   const guardados = [];
   const ignorados = [];
-  for (const f of listaF) {
-    const blob = f.slice(0, f.size, f.type || "image/jpeg");
-    const digest = await hashBlob(blob);
-    await idbPut("fila", {
-      id: `${digest.slice(0, 12)}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
-      nome: f.name || "foto.jpg",
-      hash: digest,
-      blob,
-      criado: agoraIso(),
-    });
-    guardados.push(f.name);
+  if (!listaF.length) return { guardados, ignorados };
+  const primeira = listaF[0];
+  const blob = primeira.slice(0, primeira.size, primeira.type || "image/jpeg");
+  const extras = [];
+  for (const f of listaF.slice(1)) {
+    extras.push(f.slice(0, f.size, f.type || "image/jpeg"));
+  }
+  const digest = await hashBlob(blob);
+  await idbPut("fila", {
+    id: `${digest.slice(0, 12)}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
+    nome: primeira.name || "foto.jpg",
+    hash: digest,
+    blob,
+    extras,
+    tamanho: lerTamanho(),
+    criado: agoraIso(),
+  });
+  guardados.push(primeira.name);
+  if (extras.length) {
+    ignorados.push({ nome: `${extras.length} extra(s)`, motivo: "Só a primeira foto vai para o fundo. As outras vão extra para a Vinted." });
   }
   return { guardados, ignorados };
 }
@@ -655,6 +715,8 @@ async function processarTelemovel() {
       pintar(await estadoTelemovel());
       try {
         analise = await analisarGemini(item.blob);
+        const textos = montarTextos(analise, item.tamanho || lerTamanho());
+        analise = { ...analise, ...textos };
       } catch (e) {
         erros.push(String(e.message || e));
       }
@@ -680,6 +742,7 @@ async function processarTelemovel() {
         ficheiro_original: item.nome,
         fotoBlob: foto?.blob || item.blob,
         originalBlob: item.blob,
+        extrasBlobs: item.extras || [],
         modo_defeitos: lerModoDefeitos(),
         custo_usd: foto?.custo_usd || 0,
         pasta: motivos.length ? "saida/revisao" : "saida",
@@ -804,11 +867,12 @@ function cartao(ficha, rever) {
       <img src="${esc(foto)}" alt="${esc(a.titulo_en || ficha.ficheiro_original || "par")}">
       <div>
         <h2>${esc(a.titulo_en || ficha.ficheiro_original || "Sem título")}</h2>
-        <p class="meta">${esc(corrigirUtf8(a.marca || "marca?"))} · ${esc(corrigirUtf8(a.modelo_provavel || "modelo?"))} · ${esc(corrigirUtf8(a.cor || "cor?"))} · tamanho ${esc(corrigirUtf8(a.tamanho || "não visível"))}</p>
+        <p class="meta">${esc(corrigirUtf8(a.marca || "marca?"))} · ${esc(corrigirUtf8(a.modelo_provavel || "modelo?"))} · ${esc(corrigirUtf8(a.cor || "cor?"))} · tamanho ${esc(corrigirUtf8(a.tamanho || "?"))}</p>
         <p>${esc(corrigirUtf8(a.estado_geral || ""))}</p>
         ${defeitosHtml(a)}
         <p class="meta">Confiança da análise ${esc(a.confianca ?? "—")}</p>
         ${motivos ? `<p class="meta">${esc(motivos)}</p>` : ""}
+        ${ficha.extrasBlobs?.length ? `<p class="meta">${ficha.extrasBlobs.length} foto(s) extra vão para a Vinted sem fundo.</p>` : ""}
         <label>Título
           <input class="texto" data-campo="titulo" value="">
         </label>
@@ -816,10 +880,11 @@ function cartao(ficha, rever) {
           <textarea class="texto" data-campo="descricao" rows="4"></textarea>
         </label>
         <div class="linha-botoes">
+          <button type="button" class="btn pequeno principal" data-acao="copiar-tudo">Copiar tudo</button>
           <button type="button" class="btn pequeno" data-acao="copiar-titulo">Copiar título</button>
           <button type="button" class="btn pequeno" data-acao="copiar-descricao">Copiar descrição</button>
           <button type="button" class="btn pequeno" data-acao="guardar-foto">Guardar foto</button>
-          <button type="button" class="btn pequeno principal" data-acao="mandar-vinted">Mandar para a Vinted</button>
+          <button type="button" class="btn pequeno principal" data-acao="mandar-vinted">Copiar para a Vinted</button>
           <button type="button" class="btn pequeno" data-acao="corrigir">Corrigir foto</button>
           ${rever ? `<button type="button" class="btn pequeno" data-acao="aprovar">Aprovar</button>` : ""}
           <button type="button" class="btn pequeno" data-acao="apagar">Apagar</button>
@@ -858,12 +923,25 @@ async function atualizar() {
   }
 }
 
+function exigirTamanho() {
+  const tamanho = lerTamanho();
+  if (tamanho) {
+    gravarTamanho(tamanho);
+    return tamanho;
+  }
+  estadoTexto.textContent = "Indica o tamanho antes de meter as fotos.";
+  document.getElementById("tamanho-anuncio")?.focus();
+  return "";
+}
+
 async function enviarFicheiros(ficheiros) {
   const listaF = [...ficheiros].filter((f) => f && f.size);
   if (!listaF.length) return;
+  if (!exigirTamanho()) return;
   aEnviar = true;
   processar.disabled = true;
-  estadoTexto.textContent = `A guardar ${listaF.length} foto(s)...`;
+  const extra = listaF.length > 1 ? ` Usei só a primeira para o fundo (${listaF.length - 1} extra).` : "";
+  estadoTexto.textContent = `A tratar o anúncio...${extra}`;
   try {
     if (modo === "servidor") {
       const payload = [];
@@ -876,27 +954,31 @@ async function enviarFicheiros(ficheiros) {
         });
         payload.push({ nome: f.name, dados });
       }
+      await fetch("api/opcoes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          corrigir_defeitos: lerModoDefeitos() === "corrigir",
+          tamanho: lerTamanho(),
+        }),
+      }).catch(() => {});
       const res = await fetch("api/upload", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ficheiros: payload }),
+        body: JSON.stringify({ ficheiros: payload, so_primeira: true, tamanho: lerTamanho() }),
       });
       const corpo = await res.json();
-      if (!res.ok || !corpo.ok) estadoTexto.textContent = corpo.erro || "Não consegui guardar as fotos.";
-      else {
-        const n = (corpo.guardados || []).length;
-        const ign = (corpo.ignorados || []).length;
-        estadoTexto.textContent = ign
-          ? `Guardei ${n} foto(s). Ignorei ${ign}.`
-          : `Guardei ${n} foto(s).`;
+      if (!res.ok || corpo.ok === false) {
+        estadoTexto.textContent = corpo.erro || "Não consegui guardar as fotos.";
+      } else {
+        const proc = await fetch("api/processar", { method: "POST" });
+        const procCorpo = await proc.json().catch(() => ({}));
+        if (!proc.ok || procCorpo.ok === false) estadoTexto.textContent = procCorpo.erro || "Não consegui processar.";
+        else estadoTexto.textContent = `A tratar a primeira foto.${extra}`;
       }
     } else {
-      const corpo = await guardarFila(listaF);
-      const n = corpo.guardados.length;
-      const ign = corpo.ignorados.length;
-      estadoTexto.textContent = ign
-        ? `Guardei ${n} foto(s). Ignorei ${ign} (já estavam).`
-        : `Guardei ${n} foto(s) na fila deste telemóvel.`;
+      await guardarFila(listaF);
+      await processarTelemovel();
     }
   } catch (e) {
     estadoTexto.textContent = String(e.message || e);
@@ -951,7 +1033,22 @@ formChaves.addEventListener("submit", (e) => {
   atualizar();
 });
 
+document.getElementById("novo-anuncio").addEventListener("click", () => {
+  document.getElementById("tamanho-anuncio")?.focus();
+  if (!exigirTamanho()) return;
+  estadoTexto.textContent = "Tamanho guardado. Tira a foto ou escolhe da galeria.";
+});
+document.getElementById("tamanho-anuncio")?.addEventListener("change", () => gravarTamanho(lerTamanho()));
+document.getElementById("tamanho-anuncio")?.addEventListener("blur", () => gravarTamanho(lerTamanho()));
+document.getElementById("tamanho-anuncio")?.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter") return;
+  e.preventDefault();
+  if (!exigirTamanho()) return;
+  estadoTexto.textContent = "Tamanho guardado. Tira a foto ou escolhe da galeria.";
+});
+
 processar.addEventListener("click", async () => {
+  if (!exigirTamanho()) return;
   processar.disabled = true;
   estadoTexto.textContent = "A começar o processamento...";
   try {
@@ -959,7 +1056,10 @@ processar.addEventListener("click", async () => {
       await fetch("api/opcoes", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ corrigir_defeitos: lerModoDefeitos() === "corrigir" }),
+        body: JSON.stringify({
+          corrigir_defeitos: lerModoDefeitos() === "corrigir",
+          tamanho: lerTamanho(),
+        }),
       }).catch(() => {});
       const res = await fetch("api/processar", { method: "POST" });
       const corpo = await res.json().catch(() => ({}));
@@ -991,6 +1091,10 @@ lista.addEventListener("click", async (e) => {
   const cartaoEl = botao.closest(".cartao");
   const titulo = cartaoEl.querySelector("[data-campo=titulo]")?.value || "";
   const descricao = cartaoEl.querySelector("[data-campo=descricao]")?.value || "";
+  if (botao.dataset.acao === "copiar-tudo") {
+    await navigator.clipboard.writeText(`${titulo}\n\n${descricao}`.trim());
+    botao.textContent = "Tudo copiado";
+  }
   if (botao.dataset.acao === "copiar-titulo") {
     await navigator.clipboard.writeText(titulo);
     botao.textContent = "Título copiado";
@@ -1017,15 +1121,22 @@ lista.addEventListener("click", async (e) => {
       if (!blob && img?.src) blob = await (await fetch(img.src)).blob();
       if (!blob) throw new Error("Não encontrei a foto tratada.");
       const a = ficha?.analise || {};
-      const tamanho = /n[aã]o vis[ií]vel/i.test(a.tamanho || "") ? "" : (a.tamanho || "");
+      const tamanho = a.tamanho || lerTamanho();
       const fotoEnvio = await paraJpeg(blob, 1200, 0.82);
+      const fotos = [await blobParaB64(fotoEnvio)];
+      for (const extra of ficha?.extrasBlobs || []) {
+        try {
+          fotos.push(await blobParaB64(await paraJpeg(extra, 1200, 0.82)));
+        } catch (e) {}
+      }
       await mandarParaVinted({
         titulo,
         descricao,
         marca: a.marca || "",
         tamanho,
-        cor: a.cor || "",
-        foto: await blobParaB64(fotoEnvio),
+        cor: a.cor_en || a.cor || "",
+        foto: fotos[0],
+        fotos,
       });
       botao.textContent = "Aberto na Vinted";
     } catch (err) {
@@ -1107,14 +1218,14 @@ async function pingBotVinted() {
   }
 }
 
-async function mandarParaVinted({ titulo, descricao, marca, tamanho, cor, foto }) {
+async function mandarParaVinted({ titulo, descricao, marca, tamanho, cor, foto, fotos }) {
   const ligado = await pingBotVinted();
   if (!ligado) {
     throw new Error("O bot da Vinted não está neste Chrome. Recarrega a extensão em chrome://extensions e abre este site no mesmo Chrome.");
   }
   try {
     await mensagemBot("FOTOS_SAPATILHAS_ANUNCIO", {
-      titulo, descricao, marca, tamanho, cor, foto,
+      titulo, descricao, marca, tamanho, cor, foto, fotos: fotos || (foto ? [foto] : []),
     }, 20000);
   } catch (e) {
     if (String(e.message) === "timeout") {
@@ -1198,10 +1309,14 @@ async function arranque() {
   modo = await detetarModo();
   const radio = document.querySelector(`input[name=modo-defeitos][value="${lerModoDefeitos()}"]`);
   if (radio) radio.checked = true;
+  const tamGuardado = localStorage.getItem(KEYS.tamanho) || "";
+  if (tamGuardado && document.getElementById("tamanho-anuncio")) {
+    document.getElementById("tamanho-anuncio").value = tamGuardado;
+  }
   await pingBotVinted();
   if (modo === "telemovel") {
     document.getElementById("ajuda-entrada").textContent =
-      "Podes repetir a mesma foto à vontade. Para mandar para a Vinted usa o Chrome do computador com o bot ligado.";
+      "Novo anúncio: tamanho, depois foto. Só a primeira vai para o fundo. Copiar para a Vinted no Chrome do computador com o bot.";
     const c = lerChaves();
     if (!c.gemini) {
       preencherChaves();

@@ -91,6 +91,15 @@ h1 {
   background: #fff6ef;
 }
 
+.tamanho-label {
+  display: block;
+  text-align: left;
+  max-width: 220px;
+  margin: 14px auto 6px;
+  color: var(--tinta);
+  font-weight: 600;
+}
+.tamanho-label .texto { margin-top: 6px; text-align: center; font-size: 22px; }
 .drop-titulo { margin: 0 0 6px; font-size: 22px; }
 .drop p { color: var(--suave); }
 .drop code { color: var(--tinta); }

@@ -18,7 +18,7 @@
     <div>
       <p class="olho" id="olho">Site das fotos</p>
       <h1>Fotos das sapatilhas</h1>
-      <p class="sub">A Gemini vê o par e fotografa-o no mesmo sítio e ângulo do exemplo.</p>
+      <p class="sub">Novo anúncio → tamanho → foto. Só a primeira foto vai para o fundo do exemplo.</p>
     </div>
     <div class="selos" id="selos"></div>
   </header>
@@ -28,16 +28,20 @@
       <div class="drop" id="drop">
         <input id="ficheiro" type="file" accept="image/jpeg,image/png,image/webp,image/*" multiple hidden>
         <input id="camara" type="file" accept="image/*" capture="environment" hidden>
-        <p class="drop-titulo">Fotos novas</p>
-        <p id="ajuda-entrada">JPG, PNG ou WEBP. No telemóvel usa a câmara ou a galeria.</p>
+        <p class="drop-titulo">Novo anúncio</p>
+        <p id="ajuda-entrada">Indica o tamanho, depois tira foto ou escolhe da galeria. Se meteres várias, só a primeira ganha o fundo.</p>
+        <label class="tamanho-label">Tamanho
+          <input class="texto" id="tamanho-anuncio" inputmode="numeric" placeholder="Ex: 42" autocomplete="off">
+        </label>
         <div class="linha-botoes centro">
-          <button type="button" class="btn" id="escolher">Galeria</button>
+          <button type="button" class="btn principal" id="novo-anuncio">Novo anúncio</button>
           <button type="button" class="btn" id="tirar">Tirar foto</button>
+          <button type="button" class="btn" id="escolher">Galeria</button>
         </div>
       </div>
       <div class="acoes">
         <fieldset class="modo-defeitos" id="modo-defeitos">
-          <legend>Antes de processar</legend>
+          <legend>Na foto de fundo</legend>
           <label class="check">
             <input type="radio" name="modo-defeitos" value="copiar" checked>
             Copiar a original (defeitos iguais)
@@ -48,10 +52,10 @@
           </label>
         </fieldset>
         <div class="linha-botoes">
-          <button type="button" class="btn principal" id="processar">Processar fotos novas</button>
+          <button type="button" class="btn principal" id="processar" hidden>Processar fotos novas</button>
           <button type="button" class="btn" id="abrir-chaves">Chaves</button>
         </div>
-        <p class="estado" id="estado-texto">À espera de fotos.</p>
+        <p class="estado" id="estado-texto">Clica em Novo anúncio, mete o tamanho e a foto.</p>
         <div class="barra" hidden id="barra"><span id="barra-fill"></span></div>
         <ul class="log" id="log"></ul>
       </div>
@@ -85,7 +89,7 @@
   <dialog class="dialogo" id="dialogo-chaves">
     <form method="dialog" id="form-chaves">
       <h2>Chave Gemini</h2>
-      <p class="meta">Fica só neste telemóvel/computador. Não vai para o GitHub. A Gemini analisa o par e fotografa-o no mesmo sítio do exemplo, sem marca de água.</p>
+      <p class="meta">Fica só neste telemóvel/computador. Não vai para o GitHub.</p>
       <label>Gemini
         <input class="texto" id="chave-gemini" autocomplete="off" spellcheck="false">
       </label>
