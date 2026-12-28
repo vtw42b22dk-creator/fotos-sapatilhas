@@ -1,7 +1,7 @@
 const KEYS = {
   gemini: "fotos_sapatilhas_gemini",
   photoroom: "fotos_sapatilhas_photoroom",
-  sandbox: "fotos_sapatilhas_sandbox",
+  sandbox: "fotos_sapatilhas_sandbox_v2",
 };
 
 const MODELOS_GEMINI = [
@@ -118,7 +118,7 @@ function lerChaves() {
   return {
     gemini: localStorage.getItem(KEYS.gemini) || "",
     photoroom: localStorage.getItem(KEYS.photoroom) || "",
-    sandbox: sandboxGuardado === null ? true : sandboxGuardado !== "0",
+    sandbox: sandboxGuardado === null ? false : sandboxGuardado !== "0",
   };
 }
 
@@ -366,43 +366,51 @@ async function tratarPhotoroom(blob) {
     verticalAlignment: "bottom",
     marginLeft: "0.08",
     marginRight: "0.08",
-    marginBottom: "0.11",
-    marginTop: "0.28",
+    marginBottom: "0.10",
+    marginTop: "0.30",
     ignorePaddingAndSnapOnCroppedSides: "false",
     "export.format": "png",
+    "lighting.mode": "ai.preserve-hue-and-saturation",
     "segmentation.prompt": "sneaker, shoe, lace, sole",
     "segmentation.negativePrompt": "hand, finger, arm, person, skin, sleeve, watch, bracelet",
   };
   const tentativas = [
-    { ...enquadramento, "shadow.mode": "ai.soft" },
-    { ...enquadramento },
     {
-      removeBackground: "true",
-      outputSize: TAMANHO_SAIDA,
-      "background.scaling": "fill",
-      horizontalAlignment: "center",
-      verticalAlignment: "bottom",
-      marginLeft: "0.08",
-      marginRight: "0.08",
-      marginBottom: "0.11",
-      marginTop: "0.28",
-      ignorePaddingAndSnapOnCroppedSides: "false",
-      "export.format": "png",
-      "shadow.mode": "ai.soft",
+      headers: {
+        "x-api-key": chave,
+        "pr-ai-shadows-model-version": "2026-04-15",
+        "pr-hd-background-removal": "auto",
+      },
+      data: {
+        ...enquadramento,
+        "shadow.mode": "ai.auto-with-overrides",
+        "shadow.subjectPoseOverride": "upright",
+        "shadow.directionOverride": "behindLeft",
+        "shadow.spreadOverride": "short",
+        "shadow.softnessOverride": "0.55",
+        "shadow.intensityOverride": "0.55",
+      },
+    },
+    {
+      headers: { "x-api-key": chave },
+      data: { ...enquadramento, "shadow.mode": "ai.soft" },
     },
   ];
   let ultimo = "A Photoroom não devolveu a foto tratada.";
-  for (const campos of tentativas) {
+  for (const config of tentativas) {
     const form = new FormData();
     form.append("imageFile", jpeg, "foto.jpg");
     form.append("background.imageFile", fundo, "fundo.jpg");
-    Object.entries(campos).forEach(([k, v]) => form.append(k, v));
+    Object.entries(config.data).forEach(([k, v]) => form.append(k, v));
     const res = await fetch("https://image-api.photoroom.com/v2/edit", {
       method: "POST",
-      headers: { "x-api-key": chave },
+      headers: config.headers,
       body: form,
     });
-    if (res.status === 401 || res.status === 402 || res.status === 403) {
+    if (res.status === 402) {
+      throw new Error("A Photoroom está sem créditos. Sem marca de água só com plano pago em app.photoroom.com/api-dashboard");
+    }
+    if (res.status === 401 || res.status === 403) {
       throw new Error("A Photoroom recusou a chave ou não há créditos.");
     }
     if (!res.ok) {

@@ -138,10 +138,12 @@ def carregar_env() -> dict:
     for chave in ("GEMINI_API_KEY", "PHOTOROOM_API_KEY", "PHOTOROOM_SANDBOX"):
         if os.environ.get(chave):
             valores[chave] = os.environ[chave]
-    sandbox = str(valores.get("PHOTOROOM_SANDBOX", "1")).strip() not in {"0", "false", "nao", "não"}
+    sandbox = str(valores.get("PHOTOROOM_SANDBOX", "0")).strip().lower() in {"1", "true", "sim", "sandbox"}
     chave_pr = valores.get("PHOTOROOM_API_KEY", "")
     if sandbox and chave_pr and not chave_pr.startswith("sandbox_"):
         chave_pr = "sandbox_" + chave_pr
+    if not sandbox and chave_pr.startswith("sandbox_"):
+        chave_pr = chave_pr[len("sandbox_"):]
     valores["PHOTOROOM_API_KEY"] = chave_pr
     valores["PHOTOROOM_SANDBOX"] = sandbox
     return valores
@@ -387,6 +389,11 @@ def tratar_photoroom(caminho: Path, env: dict) -> dict:
     fundo_bytes = FUNDO.read_bytes()
     # A Photoroom trata background.imageFile como fundo opaco em PNG.
     # JPEG com fundo transparente é recusado, por isso pedimos PNG e gravamos JPEG cá.
+    cabecalho = {
+        "x-api-key": chave,
+        "pr-ai-shadows-model-version": "2026-04-15",
+        "pr-hd-background-removal": "auto",
+    }
     enquadramento = {
         "removeBackground": "true",
         "outputSize": TAMANHO_SAIDA,
@@ -395,36 +402,26 @@ def tratar_photoroom(caminho: Path, env: dict) -> dict:
         "verticalAlignment": "bottom",
         "marginLeft": "0.08",
         "marginRight": "0.08",
-        "marginBottom": "0.11",
-        "marginTop": "0.28",
+        "marginBottom": "0.10",
+        "marginTop": "0.30",
         "ignorePaddingAndSnapOnCroppedSides": "false",
         "export.format": "png",
+        "lighting.mode": "ai.preserve-hue-and-saturation",
         "segmentation.prompt": "sneaker, shoe, lace, sole",
         "segmentation.negativePrompt": "hand, finger, arm, person, skin, sleeve, watch, bracelet",
+        "shadow.mode": "ai.auto-with-overrides",
+        "shadow.subjectPoseOverride": "upright",
+        "shadow.directionOverride": "behindLeft",
+        "shadow.spreadOverride": "short",
+        "shadow.softnessOverride": "0.55",
+        "shadow.intensityOverride": "0.55",
     }
     tentativas = [
-        {
-            "headers": {"x-api-key": chave},
-            "data": {**enquadramento, "shadow.mode": "ai.soft"},
-        },
-        {
-            "headers": {"x-api-key": chave},
-            "data": dict(enquadramento),
-        },
+        {"headers": cabecalho, "data": dict(enquadramento)},
         {
             "headers": {"x-api-key": chave},
             "data": {
-                "removeBackground": "true",
-                "outputSize": TAMANHO_SAIDA,
-                "background.scaling": "fill",
-                "horizontalAlignment": "center",
-                "verticalAlignment": "bottom",
-                "marginLeft": "0.08",
-                "marginRight": "0.08",
-                "marginBottom": "0.11",
-                "marginTop": "0.28",
-                "ignorePaddingAndSnapOnCroppedSides": "false",
-                "export.format": "png",
+                **{k: v for k, v in enquadramento.items() if not k.startswith("shadow.")},
                 "shadow.mode": "ai.soft",
             },
         },
@@ -464,7 +461,11 @@ def tratar_photoroom(caminho: Path, env: dict) -> dict:
                 except Exception:
                     msg = res.text[:200]
                 ultimo_erro = f"Photoroom recusou o pedido: {msg}"
-                if res.status_code in {401, 402, 403}:
+                if res.status_code == 402:
+                    raise RuntimeError(
+                        "A Photoroom está sem créditos. Sem marca de água só com plano pago: https://app.photoroom.com/api-dashboard"
+                    )
+                if res.status_code in {401, 403}:
                     raise RuntimeError(ultimo_erro)
                 break
             tipo = (res.headers.get("Content-Type") or "").split(";")[0].strip().lower()
