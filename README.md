@@ -21,6 +21,8 @@ Para ter o ícone no ecrã inicial:
 
 Se uma foto antiga ficou mal, **Apagar e repetir** e processa outra vez.
 
+No Chrome do computador, com o bot da Vinted ligado, **Mandar para a Vinted** cola a foto, o título e a descrição num anúncio novo. O bot não publica — revês e clicas tu.
+
 ## No computador
 
 As pastas ficam todas dentro desta pasta do site:

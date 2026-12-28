@@ -38,15 +38,22 @@ Devolve JSON com:
 - descricao_pt: descrição curta e honesta em português, 2 a 4 frases, pronta para a Vinted.
 Usa acentos portugueses normais (ç, ã, ão, é). Nunca escrevas Ã§, Ã£o nem Ã©.`;
 
-const PROMPT_CENA = `Image 1 is the pair of sneakers to list. Keep their exact real identity: colors, materials, logos, mesh, sole, laces, shape and any visible wear. Do not turn them into a different model or brand.
+const PROMPT_CENA = `Image 1 is the pair of sneakers to list. Keep their exact real identity: colors, materials, logos, mesh, sole, shape and any visible wear. Do not turn them into a different model or brand.
 
 Image 2 is the EMPTY photography set that MUST appear in the result: light oak table, beige textured wall, small plant in a black pot on the left. Use this set exactly. Do not invent another room, studio, floor or wall.
 
-Image 3 is ONLY a camera and layout reference (grey/orange ASICS). Copy the camera height, three-quarter side view from the left, both shoes sitting on the table pointing left, same size in the frame, same contact shadow on the wood. Do NOT copy those ASICS, their color, or their logos.
+Image 3 is ONLY a camera, layout and presentation reference (grey/orange ASICS). Copy:
+- camera height and three-quarter side view from the left
+- both shoes sitting on the table pointing left, same size in the frame, same contact shadow on the wood
+- the silver coiled metal spring shoe tree inserted in each shoe opening, giving the uppers full volume like image 3
+- laces tucked INSIDE the sneakers (stuffed into the opening), not hanging, not in a bow on the vamp
+Do NOT copy those ASICS, their color, or their logos. DO copy the metal shoe trees and the tucked-laces presentation.
 
-Task: photograph the sneakers from image 1 sitting on the table of image 2, with the same composition as image 3. Restage them. Do not paste the original camera angle (hand-held, top-down, on a bed, etc.).
+Task: photograph the sneakers from image 1 sitting on the table of image 2, with the same composition and presentation as image 3. Restage them. Do not paste the original camera angle (hand-held, top-down, on a bed, etc.).
+Insert a silver metal spring shoe tree in each sneaker so they stand plump, not collapsed.
+Tuck every lace inside the shoes.
 Remove hands, arms, people, hangers, beds, walls from image 1, text and watermarks.
-If both shoes are visible in image 1, show both sitting like image 3. If only one is clearly visible, show that one in the front-shoe position of image 3.
+If both shoes are visible in image 1, show both sitting like image 3. If only one is clearly visible, show that one in the front-shoe position of image 3, still with the shoe tree and laces tucked in.
 Photorealistic product photo. Portrait 3:4. No text overlay.`;
 
 const ESQUEMA_GEMINI = {
@@ -698,7 +705,8 @@ function cartao(ficha, rever) {
           <button type="button" class="btn pequeno" data-acao="copiar-titulo">Copiar título</button>
           <button type="button" class="btn pequeno" data-acao="copiar-descricao">Copiar descrição</button>
           <button type="button" class="btn pequeno" data-acao="guardar-foto">Guardar foto</button>
-          ${rever ? `<button type="button" class="btn pequeno principal" data-acao="aprovar">Aprovar</button>` : ""}
+          <button type="button" class="btn pequeno principal" data-acao="mandar-vinted">Mandar para a Vinted</button>
+          ${rever ? `<button type="button" class="btn pequeno" data-acao="aprovar">Aprovar</button>` : ""}
           <button type="button" class="btn pequeno" data-acao="apagar">Apagar e repetir</button>
         </div>
       </div>
@@ -879,6 +887,32 @@ lista.addEventListener("click", async (e) => {
     a.download = `${cartaoEl.dataset.id || "sapatilhas"}.jpg`;
     a.click();
   }
+  if (botao.dataset.acao === "mandar-vinted") {
+    botao.disabled = true;
+    botao.textContent = "A abrir a Vinted...";
+    try {
+      const ficha = [...(ultimo?.prontas || []), ...(ultimo?.revisao || [])].find((f) => f.id === cartaoEl.dataset.id);
+      const img = cartaoEl.querySelector("img");
+      let blob = ficha?.fotoBlob;
+      if (!blob && img?.src) blob = await (await fetch(img.src)).blob();
+      if (!blob) throw new Error("Não encontrei a foto tratada.");
+      const a = ficha?.analise || {};
+      const tamanho = /n[aã]o vis[ií]vel/i.test(a.tamanho || "") ? "" : (a.tamanho || "");
+      await mandarParaVinted({
+        titulo,
+        descricao,
+        marca: a.marca || "",
+        tamanho,
+        cor: a.cor || "",
+        foto: await blobParaB64(blob),
+      });
+      botao.textContent = "Aberto na Vinted";
+    } catch (err) {
+      botao.disabled = false;
+      botao.textContent = "Mandar para a Vinted";
+      estadoTexto.textContent = String(err.message || err);
+    }
+  }
   if (botao.dataset.acao === "apagar") {
     if (!confirm("Apagar este par para poderes voltar a processar a foto original?")) return;
     try {
@@ -913,11 +947,40 @@ lista.addEventListener("click", async (e) => {
   }
 });
 
+function mandarParaVinted({ titulo, descricao, marca, tamanho, cor, foto }) {
+  const reqId = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      window.removeEventListener("message", onMsg);
+      reject(new Error("O bot da Vinted não respondeu. Faz isto no Chrome do computador, com a extensão ligada."));
+    }, 12000);
+    function onMsg(ev) {
+      if (ev.source !== window || ev.data?.type !== "FOTOS_SAPATILHAS_ANUNCIO_OK" || ev.data.reqId !== reqId) return;
+      clearTimeout(timer);
+      window.removeEventListener("message", onMsg);
+      if (ev.data.ok) resolve();
+      else reject(new Error(ev.data.error || "O bot não abriu a Vinted."));
+    }
+    window.addEventListener("message", onMsg);
+    window.postMessage({
+      source: "fotos-sapatilhas",
+      type: "FOTOS_SAPATILHAS_ANUNCIO",
+      reqId,
+      titulo,
+      descricao,
+      marca,
+      tamanho,
+      cor,
+      foto,
+    }, "*");
+  });
+}
+
 async function arranque() {
   modo = await detetarModo();
   if (modo === "telemovel") {
     document.getElementById("ajuda-entrada").textContent =
-      "No telemóvel as fotos ficam neste aparelho. Tira a foto, processa, e guarda o resultado.";
+      "No telemóvel as fotos ficam neste aparelho. Tira a foto, processa, e guarda o resultado. Para mandar para a Vinted usa o Chrome do computador com o bot ligado.";
     const c = lerChaves();
     if (!c.gemini) {
       preencherChaves();

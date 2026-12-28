@@ -33,3 +33,7 @@ Pastas (todas dentro deste site)
 - exemplo.jpg       pose e câmara de referência
 
 Fotos antigas que ficaram mal: no telemóvel usa "Apagar e repetir".
+
+No Chrome do computador, com o bot da Vinted ligado:
+"Mandar para a Vinted" cola a foto, o título e a descrição num anúncio novo.
+O bot não publica — revês e clicas tu.
