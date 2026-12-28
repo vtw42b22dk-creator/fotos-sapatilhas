@@ -1,4 +1,4 @@
-const CACHE = "fotos-sapatilhas-v6";
+const CACHE = "fotos-sapatilhas-v7";
 const FICHEIROS = [
   "./",
   "./index.html",
@@ -28,6 +28,17 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== location.origin) return;
   if (event.request.method !== "GET") return;
+  const redePrimeiro = /\.(js|css|html)$/.test(url.pathname) || url.pathname.endsWith("/");
+  if (redePrimeiro) {
+    event.respondWith(
+      fetch(event.request).then((res) => {
+        const copia = res.clone();
+        caches.open(CACHE).then((c) => c.put(event.request, copia));
+        return res;
+      }).catch(() => caches.match(event.request))
+    );
+    return;
+  }
   event.respondWith(
     caches.match(event.request).then((hit) => hit || fetch(event.request))
   );

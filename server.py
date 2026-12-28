@@ -34,6 +34,8 @@ TRABALHO = DADOS / "trabalho"
 FUNDO = RAIZ / "fundo.jpg"
 EXEMPLO = RAIZ / "exemplo.jpg"
 CSV_FICHAS = SAIDA / "fichas.csv"
+GASTOS = DADOS / "gastos.json"
+OPCOES = DADOS / "opcoes.json"
 PORTA = 8765
 
 EXTENSOES = {".jpg", ".jpeg", ".png", ".webp"}
@@ -88,6 +90,110 @@ Remove hands, arms, people, hangers, beds, walls from image 1, text and watermar
 If both shoes are visible in image 1, show both sitting like image 3. If only one is clearly visible, show that one in the front-shoe position of image 3, still with the shoe tree and laces tucked in.
 Photorealistic product photo. Portrait 3:4. No text overlay.
 """
+
+PRECOS_USD = {
+    "gemini-3.1-flash-image": {"input": 0.50, "outputText": 3.0, "outputImage": 60.0},
+    "gemini-2.5-flash-image": {"input": 0.30, "outputText": 2.50, "outputImage": 30.0},
+    "gemini-2.5-flash": {"input": 0.15, "outputText": 0.60, "outputImage": 0.0},
+    "gemini-2.5-flash-lite": {"input": 0.075, "outputText": 0.30, "outputImage": 0.0},
+    "gemini-3.8-flash": {"input": 0.75, "outputText": 3.75, "outputImage": 0.0},
+    "gemini-3.5-flash": {"input": 0.30, "outputText": 2.50, "outputImage": 0.0},
+}
+USD_EUR = 0.92
+
+
+def dia_local() -> str:
+    return datetime.now().strftime("%Y-%m-%d")
+
+
+def gastos_vazios() -> dict:
+    return {"usd": 0.0, "chamadas": 0, "fotos": 0, "hoje": {"dia": dia_local(), "usd": 0.0, "fotos": 0, "chamadas": 0}}
+
+
+def ler_gastos() -> dict:
+    data = gastos_vazios()
+    if GASTOS.exists():
+        try:
+            lido = json.loads(GASTOS.read_text(encoding="utf-8"))
+            if isinstance(lido, dict):
+                data.update(lido)
+        except Exception:
+            pass
+    hoje = data.get("hoje") if isinstance(data.get("hoje"), dict) else {}
+    if hoje.get("dia") != dia_local():
+        data["hoje"] = {"dia": dia_local(), "usd": 0.0, "fotos": 0, "chamadas": 0}
+    return data
+
+
+def gravar_gastos(data: dict) -> None:
+    GASTOS.parent.mkdir(parents=True, exist_ok=True)
+    GASTOS.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def usd_de_uso(modelo: str, usage: dict | None) -> float:
+    p = PRECOS_USD.get(modelo) or PRECOS_USD["gemini-2.5-flash"]
+    u = usage or {}
+    image_out = 0.0
+    text_out = 0.0
+    for d in u.get("candidatesTokensDetails") or u.get("candidates_tokens_details") or []:
+        n = float(d.get("tokenCount") or d.get("token_count") or 0)
+        if str(d.get("modality") or "").upper() == "IMAGE":
+            image_out += n
+        else:
+            text_out += n
+    if not image_out and not text_out:
+        text_out = float(u.get("candidatesTokenCount") or u.get("candidates_token_count") or 0)
+    entrada = float(u.get("promptTokenCount") or u.get("prompt_token_count") or 0)
+    usd = (entrada * p["input"] + text_out * p["outputText"] + image_out * p["outputImage"]) / 1_000_000
+    if usd < 0.0001 and "image" in (modelo or ""):
+        usd = 0.067
+    return usd
+
+
+def acrescentar_gasto(modelo: str, usage: dict | None, foto: bool) -> float:
+    usd = usd_de_uso(modelo, usage)
+    data = ler_gastos()
+    data["usd"] = float(data.get("usd") or 0) + usd
+    data["chamadas"] = int(data.get("chamadas") or 0) + 1
+    if foto:
+        data["fotos"] = int(data.get("fotos") or 0) + 1
+    hoje = data.setdefault("hoje", {"dia": dia_local(), "usd": 0.0, "fotos": 0, "chamadas": 0})
+    hoje["usd"] = float(hoje.get("usd") or 0) + usd
+    hoje["chamadas"] = int(hoje.get("chamadas") or 0) + 1
+    if foto:
+        hoje["fotos"] = int(hoje.get("fotos") or 0) + 1
+    gravar_gastos(data)
+    return usd
+
+
+def ler_opcoes() -> dict:
+    data = {"corrigir_defeitos": False}
+    if OPCOES.exists():
+        try:
+            lido = json.loads(OPCOES.read_text(encoding="utf-8"))
+            if isinstance(lido, dict):
+                data.update(lido)
+        except Exception:
+            pass
+    return data
+
+
+def gravar_opcoes(data: dict) -> None:
+    OPCOES.parent.mkdir(parents=True, exist_ok=True)
+    OPCOES.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def prompt_cena(corrigir_defeitos: bool = False, pedido: str = "", tem_foto_atual: bool = False) -> str:
+    extra = (
+        "\n\nDefect policy: RETOUCH the sneakers. Remove scuffs, stains, dirt, creases and visible defects so they look clean and listing-ready. Keep the exact model, colors, logos and shape. Do not invent a different pair."
+        if corrigir_defeitos
+        else "\n\nDefect policy: COPY WEAR EXACTLY. Keep all stains, scuffs, creases, dirt and defects from image 1. Do not clean, beautify or retouch the sneakers."
+    )
+    if tem_foto_atual:
+        extra += "\n\nImage 4 is the current listing photo. Apply the user correction to it. Keep the same table, plant, wall, camera, shoe trees and tucked laces unless the user asks otherwise."
+    if pedido:
+        extra += f"\n\nUser correction request (mandatory): {pedido}"
+    return PROMPT_CENA + extra
 
 ESQUEMA_GEMINI = {
     "type": "OBJECT",
@@ -396,6 +502,7 @@ def analisar_gemini(caminho: Path, env: dict) -> dict:
                 continue
             analise = normalizar_analise(parse_json_solto(texto))
             analise["modelo_gemini"] = modelo
+            acrescentar_gasto(modelo, data.get("usageMetadata") or data.get("usage_metadata") or {}, False)
             return analise
     raise RuntimeError(ultimo_erro)
 
@@ -410,7 +517,13 @@ def extrair_imagem_gemini(data: dict) -> bytes | None:
     return None
 
 
-def gerar_foto_cena(caminho: Path, env: dict) -> dict:
+def gerar_foto_cena(
+    caminho: Path,
+    env: dict,
+    corrigir_defeitos: bool = False,
+    pedido: str = "",
+    foto_atual: bytes | None = None,
+) -> dict:
     chave = env.get("GEMINI_API_KEY") or ""
     if not chave:
         raise RuntimeError("Falta a chave Gemini no ficheiro .env do site.")
@@ -422,16 +535,19 @@ def gerar_foto_cena(caminho: Path, env: dict) -> dict:
     produto = imagem_para_jpeg_bytes(caminho, lado_max=1600, qualidade=88)
     fundo = imagem_para_jpeg_bytes(FUNDO, lado_max=1600, qualidade=88)
     exemplo = imagem_para_jpeg_bytes(EXEMPLO, lado_max=1600, qualidade=88)
+    partes = [
+        {"text": prompt_cena(corrigir_defeitos, pedido, foto_atual is not None)},
+        {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(produto).decode("ascii")}},
+        {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(fundo).decode("ascii")}},
+        {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(exemplo).decode("ascii")}},
+    ]
+    if foto_atual:
+        partes.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(foto_atual).decode("ascii")}})
     corpo = {
         "contents": [
             {
                 "role": "user",
-                "parts": [
-                    {"text": PROMPT_CENA},
-                    {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(produto).decode("ascii")}},
-                    {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(fundo).decode("ascii")}},
-                    {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(exemplo).decode("ascii")}},
-                ],
+                "parts": partes,
             }
         ],
         "generationConfig": {
@@ -470,15 +586,18 @@ def gerar_foto_cena(caminho: Path, env: dict) -> dict:
                 if res.status_code in {401, 403}:
                     raise RuntimeError("A chave Gemini foi recusada. Verifica o ficheiro .env do site.")
                 break
-            bruto = extrair_imagem_gemini(res.json())
+            data = res.json()
+            bruto = extrair_imagem_gemini(data)
             if not bruto:
                 ultimo_erro = "O Gemini analisou mas não gerou a fotografia."
                 continue
+            usd = acrescentar_gasto(modelo, data.get("usageMetadata") or data.get("usage_metadata") or {}, True)
             return {
                 "bytes": png_para_jpeg(bruto),
                 "incerteza": 0.0,
                 "fonte": "gemini",
                 "modelo": modelo,
+                "custo_usd": usd,
             }
     raise RuntimeError(ultimo_erro)
 
@@ -612,55 +731,35 @@ def apagar_se_existe(rel: str | None) -> None:
 
 def processar_ficheiro(caminho: Path, env: dict, registo: dict) -> dict:
     digest = hash_ficheiro(caminho)
-    existente = (registo.get("ficheiros") or {}).get(digest)
-    if recorte_ok(existente) and existente.get("analise"):
-        acrescentar_msg(f"Ignorei {caminho.name}: esta foto já foi processada.")
-        if caminho.parent == ENTRADA:
-            mover_sem_apagar(caminho, PROCESSADAS)
-        return {"ignorado": True, "ficheiro": caminho.name}
-
-    trabalho = ler_trabalho(digest)
-    if existente and existente.get("analise") and not trabalho.get("analise"):
-        trabalho["analise"] = existente["analise"]
-        gravar_trabalho(digest, trabalho)
+    existente = None
+    trabalho = {}
     erros = []
-    analise = trabalho.get("analise")
+    analise = None
     foto_info = None
     foto_bytes = None
+    opcoes = ler_opcoes()
+    corrigir_defeitos = bool(opcoes.get("corrigir_defeitos"))
 
-    if not analise:
-        acrescentar_msg(f"A analisar {caminho.name} com o Gemini...")
-        try:
-            analise = analisar_gemini(caminho, env)
-            trabalho["analise"] = analise
-            gravar_trabalho(digest, trabalho)
-        except Exception as e:
-            erros.append(str(e))
-            analise = None
+    acrescentar_msg(f"A analisar {caminho.name} com o Gemini...")
+    try:
+        analise = analisar_gemini(caminho, env)
+    except Exception as e:
+        erros.append(str(e))
+        analise = None
 
-    foto_guardada = TRABALHO / f"{digest}.jpg"
-    if foto_guardada.exists() and trabalho.get("cena_ok"):
-        foto_bytes = foto_guardada.read_bytes()
-        foto_info = {
-            "incerteza": 0.0,
-            "fonte": trabalho.get("fonte_foto") or "gemini",
-            "modelo": trabalho.get("modelo_foto"),
-        }
-    else:
-        acrescentar_msg(f"A fotografar {caminho.name} no mesmo sítio do exemplo...")
-        try:
-            resultado = gerar_foto_cena(caminho, env)
-            foto_bytes = resultado["bytes"]
-            foto_info = resultado
-            foto_guardada.write_bytes(foto_bytes)
-            trabalho["cena_ok"] = True
-            trabalho["fonte_foto"] = resultado.get("fonte")
-            trabalho["modelo_foto"] = resultado.get("modelo")
-            gravar_trabalho(digest, trabalho)
-        except Exception as e:
-            erros.append(str(e))
-            foto_bytes = None
-            foto_info = None
+    foto_guardada = TRABALHO / f"{digest}-{int(time.time())}.jpg"
+    acrescentar_msg(
+        f"A fotografar {caminho.name} {'e a corrigir defeitos' if corrigir_defeitos else 'a copiar a original'}..."
+    )
+    try:
+        resultado = gerar_foto_cena(caminho, env, corrigir_defeitos=corrigir_defeitos)
+        foto_bytes = resultado["bytes"]
+        foto_info = resultado
+        foto_guardada.write_bytes(foto_bytes)
+    except Exception as e:
+        erros.append(str(e))
+        foto_bytes = None
+        foto_info = None
 
     if not analise and not foto_bytes:
         acrescentar_msg(f"{caminho.name} ficou na pasta entrada. Nada foi gasto com sucesso: {' '.join(erros)}")
@@ -668,10 +767,7 @@ def processar_ficheiro(caminho: Path, env: dict, registo: dict) -> dict:
 
     revisao, motivos = precisa_revisao(analise, foto_info, erros)
     pasta_destino = REVISAO if revisao else SAIDA
-    ident = (existente or {}).get("id") or f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{digest[:8]}-{slug(caminho.stem)}"
-    if existente:
-        apagar_se_existe(existente.get("foto_final"))
-        apagar_se_existe(existente.get("ficha"))
+    ident = f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{digest[:8]}-{slug(caminho.stem)}"
     foto_final_rel = ""
     if foto_bytes:
         foto_final = pasta_destino / f"{ident}.jpg"
@@ -693,6 +789,8 @@ def processar_ficheiro(caminho: Path, env: dict, registo: dict) -> dict:
         "motivos_revisao": motivos,
         "incerteza_recorte": None if not foto_info else foto_info.get("incerteza"),
         "fonte_foto": None if not foto_info else foto_info.get("fonte"),
+        "modo_defeitos": "corrigir" if corrigir_defeitos else "copiar",
+        "custo_usd": None if not foto_info else foto_info.get("custo_usd"),
         "sandbox": False,
         "analise": analise or {},
         "erros": erros,
@@ -707,7 +805,7 @@ def processar_ficheiro(caminho: Path, env: dict, registo: dict) -> dict:
     ficha["ficha"] = str(ficha_path.relative_to(RAIZ)).replace("\\", "/")
     ficha_path.write_text(json.dumps(ficha, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    registo.setdefault("ficheiros", {})[digest] = ficha
+    registo.setdefault("ficheiros", {})[ident] = ficha
     gravar_registo(registo)
     escrever_csv(registo)
     try:
@@ -739,22 +837,6 @@ def processar_novas() -> None:
 
             registo = ler_registo()
             ficheiros = listar_imagens(ENTRADA)
-            hashes_fila = {hash_ficheiro(p) for p in ficheiros}
-            for digest, ficha in (registo.get("ficheiros") or {}).items():
-                if recorte_ok(ficha) and ficha.get("analise"):
-                    continue
-                original = None
-                if ficha.get("original_guardada"):
-                    cand = RAIZ / ficha["original_guardada"]
-                    if cand.exists():
-                        original = cand
-                if original is None and ficha.get("ficheiro_original"):
-                    cand = PROCESSADAS / ficha["ficheiro_original"]
-                    if cand.exists():
-                        original = cand
-                if original is not None and digest not in hashes_fila:
-                    ficheiros.append(original)
-                    hashes_fila.add(digest)
             with estado_lock:
                 ESTADO["a_correr"] = True
                 ESTADO["feitos"] = 0
@@ -800,6 +882,9 @@ def resumo_site() -> dict:
         "tem_gemini": bool(env.get("GEMINI_API_KEY")),
         "tem_photoroom": False,
         "fundo": FUNDO.exists() and EXEMPLO.exists(),
+        "gastos": ler_gastos(),
+        "modo_defeitos": "corrigir" if ler_opcoes().get("corrigir_defeitos") else "copiar",
+        "bot_vinted": False,
         "entrada": [p.name for p in listar_imagens(ENTRADA)],
         "prontas": [f for f in fichas if not f.get("precisa_revisao")],
         "revisao": [f for f in fichas if f.get("precisa_revisao")],
@@ -869,6 +954,62 @@ def aprovar_revisao(ident: str) -> dict:
     return alvo
 
 
+def achar_ficha(ident: str) -> tuple[str | None, dict | None]:
+    registo = ler_registo()
+    for chave, item in (registo.get("ficheiros") or {}).items():
+        if item.get("id") == ident:
+            return chave, item
+    return None, None
+
+
+def corrigir_ficha(ident: str, pedido: str, corrigir_defeitos: bool) -> dict:
+    pedido = (pedido or "").strip()
+    if not pedido:
+        raise RuntimeError("Escreve o que o Gemini deve corrigir.")
+    chave, ficha = achar_ficha(ident)
+    if not ficha:
+        raise RuntimeError("Não encontrei esse par.")
+    original_rel = ficha.get("original_guardada")
+    original = RAIZ / original_rel if original_rel else None
+    if not original or not original.exists():
+        raise RuntimeError("Não tenho a foto original deste par. Carrega-a outra vez.")
+    foto_atual = None
+    if ficha.get("foto_final"):
+        atual = RAIZ / ficha["foto_final"]
+        if atual.exists() and atual.is_file():
+            foto_atual = atual.read_bytes()
+    env = carregar_env()
+    acrescentar_msg(f"A corrigir {ficha.get('ficheiro_original')}...")
+    resultado = gerar_foto_cena(
+        original,
+        env,
+        corrigir_defeitos=True,
+        pedido=pedido,
+        foto_atual=foto_atual,
+    )
+    rel_foto = ficha.get("foto_final") or ""
+    destino = RAIZ / rel_foto if rel_foto else (SAIDA / f"{ficha['id']}.jpg")
+    if destino.suffix.lower() not in {".jpg", ".jpeg"}:
+        destino = destino.with_suffix(".jpg")
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    destino.write_bytes(resultado["bytes"])
+    ficha["foto_final"] = str(destino.relative_to(RAIZ)).replace("\\", "/")
+    ficha["fonte_foto"] = "gemini"
+    ficha["ultimo_pedido"] = pedido
+    ficha["processado_em"] = agora_iso()
+    ficha["custo_usd"] = resultado.get("custo_usd")
+    if ficha.get("ficha"):
+        ficha_path = RAIZ / ficha["ficha"]
+        ficha_path.write_text(json.dumps(ficha, ensure_ascii=False, indent=2), encoding="utf-8")
+    registo = ler_registo()
+    if chave:
+        registo.setdefault("ficheiros", {})[chave] = ficha
+        gravar_registo(registo)
+        escrever_csv(registo)
+    acrescentar_msg(f"Corrigi {ficha.get('ficheiro_original')}.")
+    return ficha
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(RAIZ), **kwargs)
@@ -936,6 +1077,23 @@ class Handler(SimpleHTTPRequestHandler):
                 ficha = aprovar_revisao(str(dados.get("id") or ""))
                 self._json(200, {"ok": True, "ficha": ficha})
                 return
+            if parsed.path == "/api/opcoes":
+                dados = self._ler_json()
+                opcoes = ler_opcoes()
+                if "corrigir_defeitos" in dados:
+                    opcoes["corrigir_defeitos"] = bool(dados.get("corrigir_defeitos"))
+                gravar_opcoes(opcoes)
+                self._json(200, {"ok": True, "opcoes": opcoes})
+                return
+            if parsed.path == "/api/corrigir":
+                dados = self._ler_json()
+                ficha = corrigir_ficha(
+                    str(dados.get("id") or ""),
+                    str(dados.get("pedido") or ""),
+                    bool(dados.get("corrigir_defeitos")),
+                )
+                self._json(200, {"ok": True, "ficha": ficha})
+                return
             self._json(404, {"ok": False, "erro": "Rota desconhecida."})
         except Exception as e:
             self._json(400, {"ok": False, "erro": str(e)})
@@ -960,9 +1118,6 @@ class Handler(SimpleHTTPRequestHandler):
                 ignorados.append({"nome": nome, "motivo": "Ficheiro vazio."})
                 continue
             digest = hashlib.sha256(bruto).hexdigest()
-            if digest in registo.get("ficheiros", {}):
-                ignorados.append({"nome": nome, "motivo": "Esta foto já foi processada."})
-                continue
             destino = ENTRADA / nome
             if destino.exists():
                 destino = ENTRADA / f"{Path(nome).stem}-{digest[:6]}{ext}"

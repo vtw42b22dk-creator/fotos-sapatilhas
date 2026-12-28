@@ -8,10 +8,14 @@ No telemóvel: https://vtw42b22dk-creator.github.io/fotos-sapatilhas/
 
 1. Abre o link no Safari (iPhone) ou Chrome (Android).
 2. Na primeira vez cola a chave Gemini. Fica só neste telemóvel.
-3. **Tirar foto** ou **Galeria**.
-4. **Processar fotos novas**.
-5. Copia o título e a descrição, e **Guardar foto**.
-6. Se houver defeito grave ou dúvida no modelo, o par aparece em **Para rever**.
+3. Antes de processar, escolhe **Copiar a original** ou **Corrigir defeitos**.
+4. **Tirar foto** ou **Galeria**. Podes repetir a mesma foto à vontade.
+5. **Processar fotos novas**.
+6. Se quiseres mudar a foto, **Corrigir foto** e diz ao Gemini o que alterar.
+7. No Chrome do computador com o bot ligado, **Mandar para a Vinted**.
+8. Copia o título e a descrição, ou guarda a foto.
+
+O canto do ecrã mostra o gasto da Gemini (hoje e total).
 
 A Gemini vê o par na foto original e fotografa-o no mesmo sítio e ângulo do exemplo (mesa, planta, parede, sombras). Não cola a foto como veio (mão, de cima, cama). Sem marca de água.
 
@@ -19,9 +23,7 @@ Para ter o ícone no ecrã inicial:
 - iPhone: Partilhar → Adicionar ao ecrã Início
 - Android: menu do Chrome → Adicionar ao ecrã principal
 
-Se uma foto antiga ficou mal, **Apagar e repetir** e processa outra vez.
-
-No Chrome do computador, com o bot da Vinted ligado, **Mandar para a Vinted** cola a foto, o título e a descrição num anúncio novo. O bot não publica — revês e clicas tu.
+Se a foto não ficou bem, **Corrigir foto** e diz o que mudar. Podes repetir a mesma original à vontade.
 
 ## No computador
 

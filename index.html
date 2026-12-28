@@ -36,6 +36,17 @@
         </div>
       </div>
       <div class="acoes">
+        <fieldset class="modo-defeitos" id="modo-defeitos">
+          <legend>Antes de processar</legend>
+          <label class="check">
+            <input type="radio" name="modo-defeitos" value="copiar" checked>
+            Copiar a original (defeitos iguais)
+          </label>
+          <label class="check">
+            <input type="radio" name="modo-defeitos" value="corrigir">
+            Corrigir defeitos na foto
+          </label>
+        </fieldset>
         <div class="linha-botoes">
           <button type="button" class="btn principal" id="processar">Processar fotos novas</button>
           <button type="button" class="btn" id="abrir-chaves">Chaves</button>
@@ -56,6 +67,20 @@
 
     <section id="lista" class="lista"></section>
   </main>
+
+  <dialog class="dialogo" id="dialogo-corrigir">
+    <form method="dialog" id="form-corrigir">
+      <h2>O que o Gemini deve corrigir</h2>
+      <p class="meta">A foto original mantém-se. Diz o que queres mudar: atacadores, volume, um risco, a cor, o ângulo...</p>
+      <label>Pedido
+        <textarea class="texto" id="pedido-corrigir" rows="5" placeholder="Ex: mete os atacadores mais para dentro e tira o risco da biqueira direita"></textarea>
+      </label>
+      <div class="linha-botoes">
+        <button type="submit" class="btn principal" value="gerar">Gerar outra vez</button>
+        <button type="button" class="btn" id="fechar-corrigir">Fechar</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog class="dialogo" id="dialogo-chaves">
     <form method="dialog" id="form-chaves">

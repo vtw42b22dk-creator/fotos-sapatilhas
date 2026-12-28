@@ -2,6 +2,8 @@ const KEYS = {
   gemini: "fotos_sapatilhas_gemini",
   photoroom: "fotos_sapatilhas_photoroom",
   sandbox: "fotos_sapatilhas_sandbox_v2",
+  modo: "fotos_sapatilhas_modo_defeitos",
+  gastos: "fotos_sapatilhas_gastos_v1",
 };
 
 const MODELOS_GEMINI = [
@@ -55,6 +57,100 @@ Tuck every lace inside the shoes.
 Remove hands, arms, people, hangers, beds, walls from image 1, text and watermarks.
 If both shoes are visible in image 1, show both sitting like image 3. If only one is clearly visible, show that one in the front-shoe position of image 3, still with the shoe tree and laces tucked in.
 Photorealistic product photo. Portrait 3:4. No text overlay.`;
+
+const PRECOS_USD = {
+  "gemini-3.1-flash-image": { input: 0.5, outputText: 3, outputImage: 60 },
+  "gemini-2.5-flash-image": { input: 0.3, outputText: 2.5, outputImage: 30 },
+  "gemini-2.5-flash": { input: 0.15, outputText: 0.6, outputImage: 0 },
+  "gemini-2.5-flash-lite": { input: 0.075, outputText: 0.3, outputImage: 0 },
+  "gemini-3.8-flash": { input: 0.75, outputText: 3.75, outputImage: 0 },
+  "gemini-3.5-flash": { input: 0.3, outputText: 2.5, outputImage: 0 },
+};
+const USD_EUR = 0.92;
+
+function lerModoDefeitos() {
+  return localStorage.getItem(KEYS.modo) === "corrigir" ? "corrigir" : "copiar";
+}
+
+function gravarModoDefeitos(modo) {
+  localStorage.setItem(KEYS.modo, modo === "corrigir" ? "corrigir" : "copiar");
+}
+
+function promptCena({ corrigirDefeitos, pedido, temFotoAtual } = {}) {
+  let extra = corrigirDefeitos
+    ? "\n\nDefect policy: RETOUCH the sneakers. Remove scuffs, stains, dirt, creases and visible defects so they look clean and listing-ready. Keep the exact model, colors, logos and shape. Do not invent a different pair."
+    : "\n\nDefect policy: COPY WEAR EXACTLY. Keep all stains, scuffs, creases, dirt and defects from image 1. Do not clean, beautify or retouch the sneakers.";
+  if (temFotoAtual) {
+    extra += "\n\nImage 4 is the current listing photo. Apply the user correction to it. Keep the same table, plant, wall, camera, shoe trees and tucked laces unless the user asks otherwise.";
+  }
+  if (pedido) extra += `\n\nUser correction request (mandatory): ${pedido}`;
+  return PROMPT_CENA + extra;
+}
+
+function diaLocal() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function gastosVazios() {
+  return { usd: 0, chamadas: 0, fotos: 0, hoje: { dia: diaLocal(), usd: 0, fotos: 0, chamadas: 0 } };
+}
+
+function lerGastos() {
+  try {
+    const data = JSON.parse(localStorage.getItem(KEYS.gastos) || "null") || gastosVazios();
+    if (data.hoje?.dia !== diaLocal()) data.hoje = { dia: diaLocal(), usd: 0, fotos: 0, chamadas: 0 };
+    return data;
+  } catch (e) {
+    return gastosVazios();
+  }
+}
+
+function gravarGastos(data) {
+  localStorage.setItem(KEYS.gastos, JSON.stringify(data));
+}
+
+function tokensUso(usage) {
+  const u = usage || {};
+  const detalhesOut = u.candidatesTokensDetails || u.candidates_tokens_details || [];
+  let imageOut = 0;
+  let textOut = 0;
+  detalhesOut.forEach((d) => {
+    const n = Number(d.tokenCount || d.token_count || 0);
+    if (String(d.modality || "").toUpperCase() === "IMAGE") imageOut += n;
+    else textOut += n;
+  });
+  if (!imageOut && !textOut) textOut = Number(u.candidatesTokenCount || u.candidates_token_count || 0);
+  return {
+    input: Number(u.promptTokenCount || u.prompt_token_count || 0),
+    textOut,
+    imageOut,
+  };
+}
+
+function usdDeUso(modelo, usage) {
+  const p = PRECOS_USD[modelo] || PRECOS_USD["gemini-2.5-flash"];
+  const t = tokensUso(usage);
+  let usd = (t.input * p.input + t.textOut * p.outputText + t.imageOut * p.outputImage) / 1e6;
+  if (usd < 0.0001 && /image/i.test(modelo || "")) usd = 0.067;
+  return usd;
+}
+
+function euro(usd) {
+  return `${(Number(usd || 0) * USD_EUR).toFixed(2).replace(".", ",")} €`;
+}
+
+function acrescentarGasto({ modelo, usage, foto }) {
+  const usd = usdDeUso(modelo, usage);
+  const data = lerGastos();
+  data.usd += usd;
+  data.chamadas += 1;
+  if (foto) data.fotos += 1;
+  data.hoje.usd += usd;
+  data.hoje.chamadas += 1;
+  if (foto) data.hoje.fotos += 1;
+  gravarGastos(data);
+  return usd;
+}
 
 const ESQUEMA_GEMINI = {
   type: "OBJECT",
@@ -115,12 +211,16 @@ const abas = document.getElementById("abas");
 const olho = document.getElementById("olho");
 const dialogoChaves = document.getElementById("dialogo-chaves");
 const formChaves = document.getElementById("form-chaves");
+const dialogoCorrigir = document.getElementById("dialogo-corrigir");
+const formCorrigir = document.getElementById("form-corrigir");
 
 let aba = "prontas";
 let ultimo = null;
 let aEnviar = false;
 let aCorrerLocal = false;
 let modo = "telemovel";
+let botVinted = false;
+let corrigirId = "";
 const urlsBlob = new Map();
 
 function esc(v) {
@@ -358,6 +458,7 @@ async function analisarGemini(blob) {
     if (!texto) continue;
     const analise = normalizarAnalise(parseJsonSolto(texto));
     analise.modelo_gemini = modelo;
+    acrescentarGasto({ modelo, usage: data.usageMetadata || data.usage_metadata || {}, foto: false });
     return analise;
   }
   throw new Error(ultimo);
@@ -369,7 +470,7 @@ async function jpegDoSite(url) {
   return paraJpeg(await res.blob(), 1600, 0.88);
 }
 
-async function gerarFotoCena(blob) {
+async function gerarFotoCena(blob, opcoes = {}) {
   const chave = lerChaves().gemini.trim();
   if (!chave) throw new Error("Falta a chave Gemini. Abre Chaves.");
   const [produto, fundo, exemplo] = await Promise.all([
@@ -377,22 +478,28 @@ async function gerarFotoCena(blob) {
     jpegDoSite("fundo.jpg"),
     jpegDoSite("exemplo.jpg"),
   ]);
+  const parts = [
+    { text: promptCena({
+      corrigirDefeitos: Boolean(opcoes.corrigirDefeitos),
+      pedido: opcoes.pedido || "",
+      temFotoAtual: Boolean(opcoes.fotoAtual),
+    }) },
+    { inlineData: { mimeType: "image/jpeg", data: await blobParaB64(produto) } },
+    { inlineData: { mimeType: "image/jpeg", data: await blobParaB64(fundo) } },
+    { inlineData: { mimeType: "image/jpeg", data: await blobParaB64(exemplo) } },
+  ];
+  if (opcoes.fotoAtual) {
+    const atual = await paraJpeg(opcoes.fotoAtual, 1600, 0.88);
+    parts.push({ inlineData: { mimeType: "image/jpeg", data: await blobParaB64(atual) } });
+  }
   const corpo = {
-    contents: [{
-      role: "user",
-      parts: [
-        { text: PROMPT_CENA },
-        { inlineData: { mimeType: "image/jpeg", data: await blobParaB64(produto) } },
-        { inlineData: { mimeType: "image/jpeg", data: await blobParaB64(fundo) } },
-        { inlineData: { mimeType: "image/jpeg", data: await blobParaB64(exemplo) } },
-      ],
-    }],
+    contents: [{ role: "user", parts }],
     generationConfig: {
       responseModalities: ["TEXT", "IMAGE"],
       imageConfig: { aspectRatio: "3:4" },
     },
   };
-  let ultimo = "O Gemini não devolveu a foto da cena.";
+  let ultimoErro = "O Gemini não devolveu a foto da cena.";
   for (const modelo of MODELOS_GEMINI_IMAGEM) {
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
       method: "POST",
@@ -403,12 +510,12 @@ async function gerarFotoCena(blob) {
     if (res.status === 401 || res.status === 403) throw new Error("A chave Gemini foi recusada.");
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      ultimo = err.error?.message || `Gemini HTTP ${res.status}`;
+      ultimoErro = err.error?.message || `Gemini HTTP ${res.status}`;
       continue;
     }
     const data = await res.json();
-    const parts = data.candidates?.[0]?.content?.parts || [];
-    for (const p of parts) {
+    const geminiParts = data.candidates?.[0]?.content?.parts || [];
+    for (const p of geminiParts) {
       const inline = p.inlineData || p.inline_data || {};
       if (!inline.data) continue;
       const mime = inline.mimeType || inline.mime_type || "image/png";
@@ -416,15 +523,17 @@ async function gerarFotoCena(blob) {
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
       const bruto = new Blob([bytes], { type: mime });
+      const usd = acrescentarGasto({ modelo, usage: data.usageMetadata || data.usage_metadata || {}, foto: true });
       return {
         blob: await pngParaJpeg(bruto),
         incerteza: 0,
         fonte: "gemini",
+        custo_usd: usd,
       };
     }
-    ultimo = "O Gemini analisou mas não gerou a fotografia.";
+    ultimoErro = "O Gemini analisou mas não gerou a fotografia.";
   }
-  throw new Error(ultimo);
+  throw new Error(ultimoErro);
 }
 
 function precisaRevisao(analise, foto, erros) {
@@ -483,6 +592,9 @@ async function estadoTelemovel() {
   data.prontas = fichas.filter((f) => !f.precisa_revisao);
   data.revisao = fichas.filter((f) => f.precisa_revisao);
   data.total_processadas = fichas.length;
+  data.gastos = lerGastos();
+  data.bot_vinted = botVinted;
+  data.modo_defeitos = lerModoDefeitos();
   data.estado = {
     a_correr: aCorrerLocal,
     atual: (ultimo?.estado || {}).atual || "",
@@ -498,20 +610,11 @@ async function guardarFila(ficheiros) {
   const listaF = [...ficheiros].filter((f) => f && f.size);
   const guardados = [];
   const ignorados = [];
-  const fichas = await idbTodos("fichas");
-  const hashes = new Set(fichas.map((f) => f.hash));
-  const fila = await idbTodos("fila");
-  fila.forEach((f) => hashes.add(f.hash));
   for (const f of listaF) {
     const blob = f.slice(0, f.size, f.type || "image/jpeg");
     const digest = await hashBlob(blob);
-    if (hashes.has(digest)) {
-      ignorados.push({ nome: f.name, motivo: "Esta foto já foi processada ou já está na fila." });
-      continue;
-    }
-    hashes.add(digest);
     await idbPut("fila", {
-      id: digest,
+      id: `${digest.slice(0, 12)}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
       nome: f.name || "foto.jpg",
       hash: digest,
       blob,
@@ -555,10 +658,13 @@ async function processarTelemovel() {
       } catch (e) {
         erros.push(String(e.message || e));
       }
-      acrescentarMsgLocal(`A fotografar ${item.nome} no mesmo sítio do exemplo...`);
+      const corrigirDefeitos = lerModoDefeitos() === "corrigir";
+      acrescentarMsgLocal(corrigirDefeitos
+        ? `A fotografar ${item.nome} e a corrigir defeitos...`
+        : `A fotografar ${item.nome} a copiar a original...`);
       pintar(await estadoTelemovel());
       try {
-        foto = await gerarFotoCena(item.blob);
+        foto = await gerarFotoCena(item.blob, { corrigirDefeitos });
       } catch (e) {
         erros.push(String(e.message || e));
       }
@@ -573,6 +679,9 @@ async function processarTelemovel() {
         hash: item.hash,
         ficheiro_original: item.nome,
         fotoBlob: foto?.blob || item.blob,
+        originalBlob: item.blob,
+        modo_defeitos: lerModoDefeitos(),
+        custo_usd: foto?.custo_usd || 0,
         pasta: motivos.length ? "saida/revisao" : "saida",
         precisa_revisao: motivos.length > 0,
         motivos_revisao: motivos,
@@ -631,10 +740,15 @@ function pintar(data) {
   const aCorrer = Boolean(estado.a_correr);
   olho.textContent = modo === "servidor" ? "Site no computador" : "No telemóvel";
 
+  const gastos = data.gastos || lerGastos();
   selos.innerHTML = [
     data.tem_gemini ? `<span class="selo ok">Gemini ligado</span>` : `<span class="selo aviso">Falta Gemini</span>`,
     data.fundo ? `<span class="selo ok">Cena do exemplo</span>` : `<span class="selo aviso">Falta fundo ou exemplo</span>`,
+    botVinted || data.bot_vinted ? `<span class="selo ok">Bot Vinted</span>` : `<span class="selo aviso">Bot Vinted ausente</span>`,
+    `<span class="selo gasto">Hoje ${esc(euro(gastos.hoje?.usd))} · total ${esc(euro(gastos.usd))}</span>`,
   ].join("");
+  const radioModo = document.querySelector(`input[name=modo-defeitos][value="${lerModoDefeitos()}"]`);
+  if (radioModo) radioModo.checked = true;
 
   numeros.innerHTML = [
     ["Na fila", (data.entrada || []).length],
@@ -706,8 +820,9 @@ function cartao(ficha, rever) {
           <button type="button" class="btn pequeno" data-acao="copiar-descricao">Copiar descrição</button>
           <button type="button" class="btn pequeno" data-acao="guardar-foto">Guardar foto</button>
           <button type="button" class="btn pequeno principal" data-acao="mandar-vinted">Mandar para a Vinted</button>
+          <button type="button" class="btn pequeno" data-acao="corrigir">Corrigir foto</button>
           ${rever ? `<button type="button" class="btn pequeno" data-acao="aprovar">Aprovar</button>` : ""}
-          <button type="button" class="btn pequeno" data-acao="apagar">Apagar e repetir</button>
+          <button type="button" class="btn pequeno" data-acao="apagar">Apagar</button>
         </div>
       </div>
     </article>`;
@@ -841,6 +956,11 @@ processar.addEventListener("click", async () => {
   estadoTexto.textContent = "A começar o processamento...";
   try {
     if (modo === "servidor") {
+      await fetch("api/opcoes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ corrigir_defeitos: lerModoDefeitos() === "corrigir" }),
+      }).catch(() => {});
       const res = await fetch("api/processar", { method: "POST" });
       const corpo = await res.json().catch(() => ({}));
       if (!res.ok || corpo.ok === false) {
@@ -898,13 +1018,14 @@ lista.addEventListener("click", async (e) => {
       if (!blob) throw new Error("Não encontrei a foto tratada.");
       const a = ficha?.analise || {};
       const tamanho = /n[aã]o vis[ií]vel/i.test(a.tamanho || "") ? "" : (a.tamanho || "");
+      const fotoEnvio = await paraJpeg(blob, 1200, 0.82);
       await mandarParaVinted({
         titulo,
         descricao,
         marca: a.marca || "",
         tamanho,
         cor: a.cor || "",
-        foto: await blobParaB64(blob),
+        foto: await blobParaB64(fotoEnvio),
       });
       botao.textContent = "Aberto na Vinted";
     } catch (err) {
@@ -913,8 +1034,14 @@ lista.addEventListener("click", async (e) => {
       estadoTexto.textContent = String(err.message || err);
     }
   }
+  if (botao.dataset.acao === "corrigir") {
+    corrigirId = cartaoEl.dataset.id;
+    document.getElementById("pedido-corrigir").value = "";
+    dialogoCorrigir.showModal();
+    return;
+  }
   if (botao.dataset.acao === "apagar") {
-    if (!confirm("Apagar este par para poderes voltar a processar a foto original?")) return;
+    if (!confirm("Apagar este par?")) return;
     try {
       if (modo === "telemovel") await idbDelete("fichas", cartaoEl.dataset.id);
       await atualizar();
@@ -947,40 +1074,134 @@ lista.addEventListener("click", async (e) => {
   }
 });
 
-function mandarParaVinted({ titulo, descricao, marca, tamanho, cor, foto }) {
+function mensagemBot(tipo, extra = {}, timeoutMs = 1500) {
   const reqId = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       window.removeEventListener("message", onMsg);
-      reject(new Error("O bot da Vinted não respondeu. Faz isto no Chrome do computador, com a extensão ligada."));
-    }, 12000);
+      reject(new Error("timeout"));
+    }, timeoutMs);
     function onMsg(ev) {
-      if (ev.source !== window || ev.data?.type !== "FOTOS_SAPATILHAS_ANUNCIO_OK" || ev.data.reqId !== reqId) return;
+      if (ev.source !== window) return;
+      const d = ev.data || {};
+      if (d.reqId !== reqId) return;
+      if (d.type !== `${tipo}_OK`) return;
       clearTimeout(timer);
       window.removeEventListener("message", onMsg);
-      if (ev.data.ok) resolve();
-      else reject(new Error(ev.data.error || "O bot não abriu a Vinted."));
+      if (d.ok === false) reject(new Error(d.error || "O bot recusou."));
+      else resolve(d);
     }
     window.addEventListener("message", onMsg);
-    window.postMessage({
-      source: "fotos-sapatilhas",
-      type: "FOTOS_SAPATILHAS_ANUNCIO",
-      reqId,
-      titulo,
-      descricao,
-      marca,
-      tamanho,
-      cor,
-      foto,
-    }, "*");
+    window.postMessage({ source: "fotos-sapatilhas", type, reqId, ...extra }, "*");
   });
 }
 
+async function pingBotVinted() {
+  try {
+    await mensagemBot("FOTOS_SAPATILHAS_PING", {}, 800);
+    botVinted = true;
+    return true;
+  } catch (e) {
+    botVinted = false;
+    return false;
+  }
+}
+
+async function mandarParaVinted({ titulo, descricao, marca, tamanho, cor, foto }) {
+  const ligado = await pingBotVinted();
+  if (!ligado) {
+    throw new Error("O bot da Vinted não está neste Chrome. Recarrega a extensão em chrome://extensions e abre este site no mesmo Chrome.");
+  }
+  try {
+    await mensagemBot("FOTOS_SAPATILHAS_ANUNCIO", {
+      titulo, descricao, marca, tamanho, cor, foto,
+    }, 20000);
+  } catch (e) {
+    if (String(e.message) === "timeout") {
+      throw new Error("O bot viu o pedido mas não abriu a Vinted a tempo. Recarrega a extensão e tenta outra vez.");
+    }
+    throw e;
+  }
+}
+
+function fichaPorId(id) {
+  return [...(ultimo?.prontas || []), ...(ultimo?.revisao || [])].find((f) => f.id === id);
+}
+
+async function blobOriginal(ficha) {
+  if (ficha?.originalBlob) return ficha.originalBlob;
+  if (ficha?.original_guardada) {
+    const res = await fetch(urlFicheiro(ficha.original_guardada));
+    if (res.ok) return res.blob();
+  }
+  throw new Error("Não tenho a foto original deste par. Carrega-a outra vez.");
+}
+
+async function aplicarCorrecao(id, pedido) {
+  if (!pedido) throw new Error("Escreve o que o Gemini deve corrigir.");
+  if (modo === "servidor") {
+    const res = await fetch("api/corrigir", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, pedido, corrigir_defeitos: lerModoDefeitos() === "corrigir" }),
+    });
+    const corpo = await res.json().catch(() => ({}));
+    if (!res.ok || corpo.ok === false) throw new Error(corpo.erro || "Não consegui corrigir.");
+    return;
+  }
+  const ficha = await idbGet("fichas", id);
+  if (!ficha) throw new Error("Não encontrei esse par.");
+  const original = await blobOriginal(ficha);
+  const foto = await gerarFotoCena(original, {
+    corrigirDefeitos: lerModoDefeitos() === "corrigir" || Boolean(pedido),
+    pedido,
+    fotoAtual: ficha.fotoBlob || null,
+  });
+  ficha.fotoBlob = foto.blob;
+  ficha.fonte_foto = "gemini";
+  ficha.ultimo_pedido = pedido;
+  ficha.processado_em = agoraIso();
+  await idbPut("fichas", ficha);
+}
+
+document.querySelectorAll("input[name=modo-defeitos]").forEach((el) => {
+  el.addEventListener("change", async () => {
+    gravarModoDefeitos(el.value);
+    if (modo === "servidor") {
+      fetch("api/opcoes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ corrigir_defeitos: el.value === "corrigir" }),
+      }).catch(() => {});
+    }
+  });
+});
+
+document.getElementById("fechar-corrigir").addEventListener("click", () => dialogoCorrigir.close());
+formCorrigir.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const pedido = document.getElementById("pedido-corrigir").value.trim();
+  const id = corrigirId;
+  dialogoCorrigir.close();
+  if (!id) return;
+  estadoTexto.textContent = "A gerar a correção...";
+  try {
+    await aplicarCorrecao(id, pedido);
+    estadoTexto.textContent = `Correção feita. ${euro(lerGastos().hoje?.usd)} hoje.`;
+    await atualizar();
+  } catch (err) {
+    estadoTexto.textContent = String(err.message || err);
+  }
+});
+
 async function arranque() {
   modo = await detetarModo();
+  const radio = document.querySelector(`input[name=modo-defeitos][value="${lerModoDefeitos()}"]`);
+  if (radio) radio.checked = true;
+  await pingBotVinted();
   if (modo === "telemovel") {
     document.getElementById("ajuda-entrada").textContent =
-      "No telemóvel as fotos ficam neste aparelho. Tira a foto, processa, e guarda o resultado. Para mandar para a Vinted usa o Chrome do computador com o bot ligado.";
+      "Podes repetir a mesma foto à vontade. Para mandar para a Vinted usa o Chrome do computador com o bot ligado.";
     const c = lerChaves();
     if (!c.gemini) {
       preencherChaves();
@@ -992,6 +1213,7 @@ async function arranque() {
   }
   await atualizar();
   setInterval(atualizar, 2000);
+  setInterval(pingBotVinted, 8000);
 }
 
 arranque();

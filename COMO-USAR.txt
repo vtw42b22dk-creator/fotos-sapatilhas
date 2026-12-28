@@ -6,34 +6,28 @@ https://vtw42b22dk-creator.github.io/fotos-sapatilhas/
 
 1. Abre o link no Safari ou Chrome
 2. Cola a chave Gemini (fica só no telemóvel)
-3. Tira a foto ou escolhe da galeria
-4. Carrega em "Processar fotos novas"
+3. Escolhe se copia os defeitos ou se os corrige
+4. Tira a foto ou escolhe da galeria (podes repetir a mesma)
+5. Carrega em "Processar fotos novas"
+6. Se a foto não ficou bem, "Corrigir foto" e escreve o que o Gemini deve mudar
 
 No computador:
 1. Faz duplo clique em abrir.bat
 2. O site abre em http://127.0.0.1:8765
-3. Larga as fotos originais no site, ou copia-as para a pasta entrada (dentro desta pasta do site)
-4. Carrega em "Processar fotos novas"
+3. Larga as fotos originais no site, ou copia-as para a pasta entrada
+4. Escolhe copiar ou corrigir defeitos
+5. Carrega em "Processar fotos novas"
+
+O canto do ecrã mostra o gasto da Gemini (hoje e total).
 
 O que o site faz
-- Lê só as fotos novas
-- O Gemini analisa o par (modelo, cor, estado, defeitos, título e descrição)
-- O Gemini fotografa o mesmo par no sítio do exemplo (mesa, planta, parede, ângulo 3/4, sombras)
-- Não cola a original como veio (mão, de cima, cama) e não põe marca de água
+- Analisa o par (modelo, cor, estado, defeitos, título e descrição)
+- Fotografa o par no sítio do exemplo (mesa, planta, parede, ângulo 3/4, molas, atacadores dentro)
+- Podes copiar os defeitos reais ou pedires para os retocar
+- Podes repetir a mesma foto e pedir correções por texto
 - Guarda a foto e a ficha em saida/
-- Se houver defeito grave / dúvida, guarda em saida/revisao/
-- Move a original para processadas/ para não repetir a mesma foto
-
-Pastas (todas dentro deste site)
-- entrada/          fotos novas
-- saida/            fotos prontas + fichas JSON + fichas.csv
-- saida/revisao/    pares para confirmares à mão
-- processadas/      originais já usadas
-- fundo.jpg         cenário vazio
-- exemplo.jpg       pose e câmara de referência
-
-Fotos antigas que ficaram mal: no telemóvel usa "Apagar e repetir".
 
 No Chrome do computador, com o bot da Vinted ligado:
 "Mandar para a Vinted" cola a foto, o título e a descrição num anúncio novo.
 O bot não publica — revês e clicas tu.
+ Recarrega a extensão em chrome://extensions depois de actualizar o bot.

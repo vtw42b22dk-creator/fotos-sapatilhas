@@ -210,6 +210,19 @@ h1 {
 .linha-botoes.centro { justify-content: center; }
 .cartao.uma-coluna { grid-template-columns: 1fr; }
 .check { display: flex; gap: 8px; align-items: flex-start; margin: 12px 0; color: var(--suave); }
+.modo-defeitos {
+  border: 1px solid var(--linha);
+  border-radius: 14px;
+  padding: 8px 12px 4px;
+  margin: 0 0 12px;
+}
+.modo-defeitos legend {
+  padding: 0 6px;
+  color: var(--suave);
+  font-size: 13px;
+}
+.modo-defeitos .check { margin: 8px 0; }
+.selo.gasto { color: var(--tinta); }
 .dialogo {
   border: 1px solid var(--linha);
   border-radius: 18px;
