@@ -33,7 +33,8 @@ Devolve JSON com:
 - precisa_revisao_humana: true se houver defeito grave, dúvida no modelo, foto má, ou estado incerto
 - motivo_revisao: texto curto, ou string vazia
 - titulo_en: título em inglês nesta ordem: cor, marca, modelo, tamanho se visível. Sem preço.
-- descricao_pt: descrição curta e honesta em português, 2 a 4 frases, pronta para a Vinted.`;
+- descricao_pt: descrição curta e honesta em português, 2 a 4 frases, pronta para a Vinted.
+Usa acentos portugueses normais (ç, ã, ão, é). Nunca escrevas Ã§, Ã£o nem Ã©.`;
 
 const ESQUEMA_GEMINI = {
   type: "OBJECT",
@@ -224,6 +225,17 @@ function parseJsonSolto(texto) {
   throw new Error("A resposta da IA não veio em JSON válido.");
 }
 
+function corrigirUtf8(texto) {
+  const t = String(texto ?? "");
+  if (!t.includes("Ã")) return t;
+  try {
+    const bytes = Uint8Array.from(t, (ch) => ch.charCodeAt(0) & 0xff);
+    const decoded = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    if (decoded && decoded.length < t.length) return decoded;
+  } catch (e) {}
+  return t;
+}
+
 function gravidade(valor) {
   const v = String(valor || "").toLowerCase().replace("média", "media").replace("médio", "media");
   if (["baixa", "media", "alta"].includes(v)) return v;
@@ -247,17 +259,17 @@ function normalizarAnalise(data) {
   if (defeitos.some((d) => d.gravidade === "alta")) precisa = true;
   if (confianca < LIMITE_CONFIANCA) precisa = true;
   return {
-    marca: String(data.marca || "").trim(),
-    modelo_provavel: String(data.modelo_provavel || "").trim(),
-    cor: String(data.cor || "").trim(),
-    tamanho: String(data.tamanho || "não visível").trim() || "não visível",
-    estado_geral: String(data.estado_geral || "").trim(),
+    marca: corrigirUtf8(String(data.marca || "").trim()),
+    modelo_provavel: corrigirUtf8(String(data.modelo_provavel || "").trim()),
+    cor: corrigirUtf8(String(data.cor || "").trim()),
+    tamanho: corrigirUtf8(String(data.tamanho || "não visível").trim()) || "não visível",
+    estado_geral: corrigirUtf8(String(data.estado_geral || "").trim()),
     defeitos,
     confianca: Math.round(confianca * 1000) / 1000,
     precisa_revisao_humana: precisa,
-    motivo_revisao: String(data.motivo_revisao || "").trim(),
-    titulo_en: String(data.titulo_en || "").trim(),
-    descricao_pt: String(data.descricao_pt || "").trim(),
+    motivo_revisao: corrigirUtf8(String(data.motivo_revisao || "").trim()),
+    titulo_en: corrigirUtf8(String(data.titulo_en || "").trim()),
+    descricao_pt: corrigirUtf8(String(data.descricao_pt || "").trim()),
   };
 }
 
@@ -358,10 +370,26 @@ async function tratarPhotoroom(blob) {
     marginTop: "0.28",
     ignorePaddingAndSnapOnCroppedSides: "false",
     "export.format": "png",
+    "segmentation.prompt": "sneaker, shoe, lace, sole",
+    "segmentation.negativePrompt": "hand, finger, arm, person, skin, sleeve, watch, bracelet",
   };
   const tentativas = [
     { ...enquadramento, "shadow.mode": "ai.soft" },
     { ...enquadramento },
+    {
+      removeBackground: "true",
+      outputSize: TAMANHO_SAIDA,
+      "background.scaling": "fill",
+      horizontalAlignment: "center",
+      verticalAlignment: "bottom",
+      marginLeft: "0.08",
+      marginRight: "0.08",
+      marginBottom: "0.11",
+      marginTop: "0.28",
+      ignorePaddingAndSnapOnCroppedSides: "false",
+      "export.format": "png",
+      "shadow.mode": "ai.soft",
+    },
   ];
   let ultimo = "A Photoroom não devolveu a foto tratada.";
   for (const campos of tentativas) {
@@ -642,7 +670,7 @@ function defeitosHtml(analise) {
   const listaDef = analise?.defeitos || [];
   if (!listaDef.length) return "<p class=\"meta\">Sem defeitos visíveis na análise.</p>";
   return `<ul class="defeitos">${listaDef.map((d) =>
-    `<li class="${esc(d.gravidade)}"><b>${esc(d.zona)}</b> · ${esc(d.tipo)} · ${esc(d.gravidade)}${d.descricao ? ` — ${esc(d.descricao)}` : ""}</li>`
+    `<li class="${esc(d.gravidade)}"><b>${esc(corrigirUtf8(d.zona))}</b> · ${esc(corrigirUtf8(d.tipo))} · ${esc(d.gravidade)}${d.descricao ? ` — ${esc(corrigirUtf8(d.descricao))}` : ""}</li>`
   ).join("")}</ul>`;
 }
 
@@ -661,16 +689,16 @@ function cartao(ficha, rever) {
       <img src="${esc(foto)}" alt="${esc(a.titulo_en || ficha.ficheiro_original || "par")}">
       <div>
         <h2>${esc(a.titulo_en || ficha.ficheiro_original || "Sem título")}</h2>
-        <p class="meta">${esc(a.marca || "marca?")} · ${esc(a.modelo_provavel || "modelo?")} · ${esc(a.cor || "cor?")} · tamanho ${esc(a.tamanho || "não visível")}</p>
-        <p>${esc(a.estado_geral || "")}</p>
+        <p class="meta">${esc(corrigirUtf8(a.marca || "marca?"))} · ${esc(corrigirUtf8(a.modelo_provavel || "modelo?"))} · ${esc(corrigirUtf8(a.cor || "cor?"))} · tamanho ${esc(corrigirUtf8(a.tamanho || "não visível"))}</p>
+        <p>${esc(corrigirUtf8(a.estado_geral || ""))}</p>
         ${defeitosHtml(a)}
         <p class="meta">Confiança da análise ${esc(a.confianca ?? "—")} · incerteza do recorte ${esc(incerteza)}</p>
         ${motivos ? `<p class="meta">${esc(motivos)}</p>` : ""}
         <label>Título
-          <input class="texto" data-campo="titulo" value="${esc(a.titulo_en || "")}">
+          <input class="texto" data-campo="titulo" value="">
         </label>
         <label>Descrição
-          <textarea class="texto" data-campo="descricao" rows="4">${esc(a.descricao_pt || "")}</textarea>
+          <textarea class="texto" data-campo="descricao" rows="4"></textarea>
         </label>
         <div class="linha-botoes">
           <button type="button" class="btn pequeno" data-acao="copiar-titulo">Copiar título</button>
@@ -694,6 +722,14 @@ function pintarLista(data) {
   lista.innerHTML = itens.length
     ? itens.map((f) => cartao(f, aba === "revisao")).join("")
     : `<p class="vazio">${aba === "revisao" ? "Nada à espera de revisão." : "Ainda não há fotos prontas."}</p>`;
+  lista.querySelectorAll(".cartao").forEach((el) => {
+    const ficha = itens.find((f) => f.id === el.dataset.id);
+    const a = ficha?.analise || {};
+    const titulo = el.querySelector("[data-campo=titulo]");
+    const descricao = el.querySelector("[data-campo=descricao]");
+    if (titulo) titulo.value = corrigirUtf8(a.titulo_en || "");
+    if (descricao) descricao.value = corrigirUtf8(a.descricao_pt || "");
+  });
 }
 
 async function atualizar() {

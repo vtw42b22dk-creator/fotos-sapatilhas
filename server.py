@@ -229,6 +229,19 @@ def parse_json_solto(texto: str) -> dict:
     raise ValueError("A resposta da IA não veio em JSON válido.")
 
 
+def corrigir_utf8(texto: str) -> str:
+    t = str(texto or "")
+    if "Ã" not in t:
+        return t
+    try:
+        reparado = t.encode("latin-1").decode("utf-8")
+        if reparado and reparado.count("Ã") < t.count("Ã"):
+            return reparado
+    except Exception:
+        pass
+    return t
+
+
 def gravidade_normalizada(valor: str) -> str:
     v = str(valor or "").strip().lower()
     v = v.replace("média", "media").replace("médio", "media")
@@ -267,17 +280,17 @@ def normalizar_analise(data: dict) -> dict:
     if confianca < LIMITE_CONFIANCA:
         precisa = True
     return {
-        "marca": str(data.get("marca") or "").strip(),
-        "modelo_provavel": str(data.get("modelo_provavel") or "").strip(),
-        "cor": str(data.get("cor") or "").strip(),
-        "tamanho": str(data.get("tamanho") or "não visível").strip() or "não visível",
-        "estado_geral": str(data.get("estado_geral") or "").strip(),
+        "marca": corrigir_utf8(str(data.get("marca") or "").strip()),
+        "modelo_provavel": corrigir_utf8(str(data.get("modelo_provavel") or "").strip()),
+        "cor": corrigir_utf8(str(data.get("cor") or "").strip()),
+        "tamanho": corrigir_utf8(str(data.get("tamanho") or "não visível").strip()) or "não visível",
+        "estado_geral": corrigir_utf8(str(data.get("estado_geral") or "").strip()),
         "defeitos": defeitos,
         "confianca": round(confianca, 3),
         "precisa_revisao_humana": precisa,
-        "motivo_revisao": str(data.get("motivo_revisao") or "").strip(),
-        "titulo_en": str(data.get("titulo_en") or "").strip(),
-        "descricao_pt": str(data.get("descricao_pt") or "").strip(),
+        "motivo_revisao": corrigir_utf8(str(data.get("motivo_revisao") or "").strip()),
+        "titulo_en": corrigir_utf8(str(data.get("titulo_en") or "").strip()),
+        "descricao_pt": corrigir_utf8(str(data.get("descricao_pt") or "").strip()),
     }
 
 
@@ -386,6 +399,8 @@ def tratar_photoroom(caminho: Path, env: dict) -> dict:
         "marginTop": "0.28",
         "ignorePaddingAndSnapOnCroppedSides": "false",
         "export.format": "png",
+        "segmentation.prompt": "sneaker, shoe, lace, sole",
+        "segmentation.negativePrompt": "hand, finger, arm, person, skin, sleeve, watch, bracelet",
     }
     tentativas = [
         {
@@ -395,6 +410,23 @@ def tratar_photoroom(caminho: Path, env: dict) -> dict:
         {
             "headers": {"x-api-key": chave},
             "data": dict(enquadramento),
+        },
+        {
+            "headers": {"x-api-key": chave},
+            "data": {
+                "removeBackground": "true",
+                "outputSize": TAMANHO_SAIDA,
+                "background.scaling": "fill",
+                "horizontalAlignment": "center",
+                "verticalAlignment": "bottom",
+                "marginLeft": "0.08",
+                "marginRight": "0.08",
+                "marginBottom": "0.11",
+                "marginTop": "0.28",
+                "ignorePaddingAndSnapOnCroppedSides": "false",
+                "export.format": "png",
+                "shadow.mode": "ai.soft",
+            },
         },
     ]
 
