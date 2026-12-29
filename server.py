@@ -807,7 +807,7 @@ def processar_ficheiro(caminho: Path, env: dict, registo: dict) -> dict:
 
     revisao, motivos = precisa_revisao(analise, foto_info, erros)
     pasta_destino = REVISAO if revisao else SAIDA
-    ident = f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{digest[:8]}-{slug(caminho.stem)}"
+    ident = f"{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}-{digest[:8]}-{slug(caminho.stem)}"
     foto_final_rel = ""
     if foto_bytes:
         foto_final = pasta_destino / f"{ident}.jpg"
@@ -1083,6 +1083,13 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if parsed.path == "/api/estado":
             self._json(200, resumo_site())
+            return
+        if parsed.path == "/api/chave-local":
+            if self.client_address[0] not in {"127.0.0.1", "::1"}:
+                self._json(403, {"ok": False, "erro": "Só neste computador."})
+                return
+            env = carregar_env()
+            self._json(200, {"ok": True, "gemini": env.get("GEMINI_API_KEY") or ""})
             return
         if parsed.path == "/api/ficheiro":
             qs = urllib.parse.parse_qs(parsed.query)

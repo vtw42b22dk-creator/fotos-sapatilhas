@@ -218,6 +218,17 @@ h1 {
 
 [hidden] { display: none !important; }
 
+.sr-file {
+  position: fixed;
+  left: -9999px;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0.01;
+  overflow: hidden;
+  z-index: 0;
+}
+
 .btn {
   display: inline-flex;
   align-items: center;

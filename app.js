@@ -268,6 +268,7 @@ let botVinted = false;
 let corrigirId = "";
 let rascunhoFotos = [];
 let aAdicionarExtra = false;
+let aRepetirPrincipal = false;
 const urlsBlob = new Map();
 
 function esc(v) {
@@ -742,6 +743,10 @@ async function processarTelemovel() {
     dialogoChaves.showModal();
     throw new Error("Falta a chave Gemini.");
   }
+  if (aCorrerLocal) {
+    acrescentarMsgLocal("Já estou a tratar um anúncio. Este entra a seguir.");
+    return;
+  }
   const fila = await idbTodos("fila");
   if (!fila.length) {
     acrescentarMsgLocal("Não há fotos novas na fila.");
@@ -786,7 +791,7 @@ async function processarTelemovel() {
         continue;
       }
       const motivos = precisaRevisao(analise, foto, erros);
-      const ident = `${new Date().toISOString().replace(/[-:]/g, "").slice(0, 15)}-${item.hash.slice(0, 8)}-${slug(item.nome)}`;
+      const ident = `${new Date().toISOString().replace(/[-:]/g, "").slice(0, 15)}-${Date.now()}-${item.hash.slice(0, 8)}-${slug(item.nome)}`;
       await idbPut("fichas", {
         id: ident,
         hash: item.hash,
@@ -817,6 +822,9 @@ async function processarTelemovel() {
     aCorrerLocal = false;
     acrescentarMsgLocal("Processamento terminado.");
   }
+  const vistos = new Set(fila.map((x) => x.id));
+  const ainda = (await idbTodos("fila")).filter((x) => !vistos.has(x.id));
+  if (ainda.length) await processarTelemovel();
 }
 
 async function aprovarLocal(id) {
@@ -889,6 +897,7 @@ function pintar(data) {
     barra.hidden = true;
   }
 
+  processar.hidden = aCorrer || !(data.entrada || []).length;
   processar.disabled = aCorrer || aEnviar;
   processar.textContent = aCorrer ? "A processar..." : "Processar fotos novas";
   log.innerHTML = (estado.mensagens || []).slice().reverse().slice(0, 8)
@@ -947,6 +956,7 @@ function cartao(ficha, rever) {
           <button type="button" class="btn pequeno" data-acao="guardar-foto">Guardar foto</button>
           <button type="button" class="btn pequeno principal" data-acao="mandar-vinted">Copiar para a Vinted</button>
           <button type="button" class="btn pequeno" data-acao="corrigir">Corrigir foto</button>
+          <button type="button" class="btn pequeno" data-acao="repetir">Repetir fotos</button>
           ${rever ? `<button type="button" class="btn pequeno" data-acao="aprovar">Aprovar</button>` : ""}
           <button type="button" class="btn pequeno" data-acao="apagar">Apagar</button>
         </div>
@@ -1060,10 +1070,40 @@ function fecharDialogosFotos() {
 
 function copiarFicheiro(f) {
   try {
-    return new File([f], f.name || "foto.jpg", { type: f.type || "image/jpeg", lastModified: Date.now() });
+    return new File([f], f.name || `foto-${Date.now()}.jpg`, { type: f.type || "image/jpeg", lastModified: Date.now() });
   } catch (e) {
     return f.slice(0, f.size, f.type || "image/jpeg");
   }
+}
+
+function pedirFotos({ camera = false } = {}) {
+  return new Promise((resolve) => {
+    const el = document.createElement("input");
+    el.type = "file";
+    el.accept = "image/*";
+    if (!camera) el.multiple = true;
+    else el.setAttribute("capture", "environment");
+    el.className = "sr-file";
+    document.body.appendChild(el);
+    let feito = false;
+    const abertoEm = Date.now();
+    const acabar = (files) => {
+      if (feito) return;
+      feito = true;
+      window.removeEventListener("focus", aoFoco);
+      setTimeout(() => el.remove(), 50);
+      resolve((files || []).filter((f) => f && f.size));
+    };
+    const aoFoco = () => {
+      if (Date.now() - abertoEm < 600) return;
+      setTimeout(() => {
+        if (!feito) acabar([...(el.files || [])]);
+      }, 900);
+    };
+    el.addEventListener("change", () => acabar([...(el.files || [])]));
+    window.addEventListener("focus", aoFoco);
+    el.click();
+  });
 }
 
 function textoMaisFotos() {
@@ -1072,22 +1112,10 @@ function textoMaisFotos() {
   const el = document.getElementById("mais-texto");
   if (!el) return;
   if (n <= 1) {
-    el.textContent = "A principal já está (vai para o fundo). Podes acrescentar extras para a Vinted, ou tratar já o anúncio.";
+    el.textContent = "A principal já está (vai para o fundo). Podes repetir a principal, acrescentar extras, ou tratar já o anúncio.";
   } else {
-    el.textContent = `Principal + ${extras} extra(s) para a Vinted. Queres mais, ou trato já o anúncio?`;
+    el.textContent = `Principal + ${extras} extra(s) para a Vinted. Podes repetir a principal, meter mais extras, ou tratar já.`;
   }
-}
-
-function abrirCaptura(el) {
-  const n = rascunhoFotos.length;
-  const aoFoco = () => {
-    window.removeEventListener("focus", aoFoco);
-    setTimeout(() => {
-      if (rascunhoFotos.length === n && n > 0) abrirMaisFotos();
-    }, 500);
-  };
-  window.addEventListener("focus", aoFoco);
-  el.click();
 }
 
 function abrirMenuFotos() {
@@ -1103,7 +1131,15 @@ function abrirMaisFotos() {
 
 function receberFotos(ficheiros, origem) {
   const lista = [...(ficheiros || [])].filter((f) => f && f.size).map(copiarFicheiro);
-  if (!lista.length) return;
+  if (!lista.length) {
+    if (rascunhoFotos.length) abrirMaisFotos();
+    return;
+  }
+  if (origem === "principal") {
+    rascunhoFotos = [lista[0], ...rascunhoFotos.slice(1)];
+    abrirMaisFotos();
+    return;
+  }
   if (aAdicionarExtra || rascunhoFotos.length) {
     rascunhoFotos.push(...lista);
     aAdicionarExtra = false;
@@ -1118,6 +1154,33 @@ function receberFotos(ficheiros, origem) {
   abrirMaisFotos();
 }
 
+async function repetirFicha(id) {
+  let original = null;
+  let extras = [];
+  let nome = "foto.jpg";
+  if (modo === "telemovel") {
+    const ficha = await idbGet("fichas", id);
+    if (!ficha) throw new Error("Não encontrei esse par.");
+    original = ficha.originalBlob || ficha.fotoBlob;
+    extras = ficha.extrasBlobs || [];
+    nome = ficha.ficheiro_original || nome;
+  } else {
+    const ficha = fichaPorId(id);
+    if (!ficha) throw new Error("Não encontrei esse par.");
+    original = await blobOriginal(ficha);
+    extras = [];
+    nome = ficha.ficheiro_original || nome;
+  }
+  if (!original) throw new Error("Não tenho a foto original para repetir.");
+  const tipo = original.type || "image/jpeg";
+  const lista = [
+    new File([original], nome, { type: tipo, lastModified: Date.now() }),
+    ...extras.map((b, i) => new File([b], `extra-${i + 1}.jpg`, { type: b.type || "image/jpeg", lastModified: Date.now() })),
+  ];
+  estadoTexto.textContent = "A repetir o anúncio com as mesmas fotos...";
+  await enviarFicheiros(lista);
+}
+
 async function enviarRascunho() {
   const lista = rascunhoFotos.slice();
   rascunhoFotos = [];
@@ -1127,35 +1190,37 @@ async function enviarRascunho() {
   await enviarFicheiros(lista);
 }
 
-document.getElementById("menu-tirar")?.addEventListener("click", () => {
-  aAdicionarExtra = false;
+async function escolherDoMenu(camera, extra) {
+  const substitui = aRepetirPrincipal;
+  aRepetirPrincipal = false;
+  fecharDialogosFotos();
+  aAdicionarExtra = Boolean(extra) && !substitui;
+  const files = await pedirFotos({ camera });
+  receberFotos(files, substitui ? "principal" : (extra ? "extra" : (camera ? "camara" : "galeria")));
+}
+
+document.getElementById("menu-tirar")?.addEventListener("click", () => escolherDoMenu(true, false));
+document.getElementById("menu-submeter")?.addEventListener("click", () => escolherDoMenu(false, false));
+document.getElementById("fechar-fotos")?.addEventListener("click", () => {
+  aRepetirPrincipal = false;
   dialogoFotos?.close();
-  abrirCaptura(camara);
+  if (rascunhoFotos.length) abrirMaisFotos();
 });
-document.getElementById("menu-submeter")?.addEventListener("click", () => {
-  aAdicionarExtra = false;
-  dialogoFotos?.close();
-  abrirCaptura(input);
-});
-document.getElementById("fechar-fotos")?.addEventListener("click", () => dialogoFotos?.close());
-document.getElementById("mais-tirar")?.addEventListener("click", () => {
-  aAdicionarExtra = true;
+document.getElementById("mais-tirar")?.addEventListener("click", () => escolherDoMenu(true, true));
+document.getElementById("mais-galeria")?.addEventListener("click", () => escolherDoMenu(false, true));
+document.getElementById("mais-repetir")?.addEventListener("click", () => {
   dialogoMais?.close();
-  abrirCaptura(camara);
-});
-document.getElementById("mais-galeria")?.addEventListener("click", () => {
-  aAdicionarExtra = true;
-  dialogoMais?.close();
-  abrirCaptura(input);
+  aRepetirPrincipal = true;
+  dialogoFotos?.showModal();
 });
 document.getElementById("mais-tratar")?.addEventListener("click", () => enviarRascunho());
 
-input.addEventListener("change", () => {
+input?.addEventListener("change", () => {
   const origem = aAdicionarExtra || rascunhoFotos.length ? "extra" : "galeria";
   receberFotos(input.files, origem);
   input.value = "";
 });
-camara.addEventListener("change", () => {
+camara?.addEventListener("change", () => {
   receberFotos(camara.files, "camara");
   camara.value = "";
 });
@@ -1213,6 +1278,7 @@ formChaves.addEventListener("submit", (e) => {
 document.getElementById("novo-anuncio").addEventListener("click", () => {
   rascunhoFotos = [];
   aAdicionarExtra = false;
+  aRepetirPrincipal = false;
   abrirMenuFotos();
 });
 document.getElementById("tamanho-anuncio")?.addEventListener("change", () => gravarTamanho(lerTamanho()));
@@ -1320,6 +1386,19 @@ lista.addEventListener("click", async (e) => {
       botao.textContent = "Copiar para a Vinted";
       estadoTexto.textContent = String(err.message || err);
     }
+  }
+  if (botao.dataset.acao === "repetir") {
+    botao.disabled = true;
+    botao.textContent = "A repetir...";
+    try {
+      await repetirFicha(cartaoEl.dataset.id);
+      botao.textContent = "A repetir...";
+    } catch (err) {
+      botao.disabled = false;
+      botao.textContent = "Repetir fotos";
+      estadoTexto.textContent = String(err.message || err);
+    }
+    return;
   }
   if (botao.dataset.acao === "corrigir") {
     corrigirId = cartaoEl.dataset.id;

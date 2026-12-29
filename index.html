@@ -33,8 +33,8 @@
   <main>
     <section class="zona-entrada" id="zona">
       <div class="drop" id="drop">
-        <input id="ficheiro" type="file" accept="image/jpeg,image/png,image/webp,image/*" multiple hidden>
-        <input id="camara" type="file" accept="image/*" capture="environment" multiple hidden>
+        <input id="ficheiro" class="sr-file" type="file" accept="image/*" multiple>
+        <input id="camara" class="sr-file" type="file" accept="image/*" capture="environment">
         <p class="drop-titulo">Novo anúncio</p>
         <p id="ajuda-entrada">Indica o tamanho e clica em Novo anúncio. A primeira foto é a principal (fundo); as outras vão extra para a Vinted.</p>
         <label class="tamanho-label">Tamanho
@@ -92,8 +92,9 @@
     <h2>Mais fotos?</h2>
     <p class="meta" id="mais-texto">A principal já está. Podes acrescentar extras para a Vinted, ou tratar já o anúncio.</p>
     <div class="menu-coluna">
-      <button type="button" class="btn" id="mais-tirar">Tirar outra</button>
-      <button type="button" class="btn" id="mais-galeria">Submeter da galeria</button>
+      <button type="button" class="btn" id="mais-tirar">Tirar extra</button>
+      <button type="button" class="btn" id="mais-galeria">Submeter extras</button>
+      <button type="button" class="btn" id="mais-repetir">Repetir a principal</button>
       <button type="button" class="btn principal" id="mais-tratar">Tratar anúncio</button>
     </div>
   </dialog>
