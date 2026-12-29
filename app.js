@@ -357,8 +357,15 @@ function blobUrl(chave, blob) {
   return url;
 }
 
-function abrirDB() {
+function comTimeout(promessa, ms, mensagem) {
   return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(mensagem)), ms);
+    promessa.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+  });
+}
+
+function abrirDB() {
+  return comTimeout(new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NOME, DB_VER);
     req.onupgradeneeded = () => {
       const db = req.result;
@@ -367,48 +374,59 @@ function abrirDB() {
       if (!db.objectStoreNames.contains("meta")) db.createObjectStore("meta", { keyPath: "id" });
     };
     req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
+    req.onerror = () => reject(req.error || new Error("O browser recusou a memória local."));
+    req.onblocked = () => reject(new Error("Fecha as outras abas deste site e tenta outra vez."));
+  }), 8000, "A memória do browser não respondeu. Fecha as outras abas deste site.");
 }
 
 async function idbTodos(store) {
   const db = await abrirDB();
-  return new Promise((resolve, reject) => {
+  return comTimeout(new Promise((resolve, reject) => {
     const tx = db.transaction(store, "readonly");
     const req = tx.objectStore(store).getAll();
     req.onsuccess = () => resolve(req.result || []);
     req.onerror = () => reject(req.error);
-  });
+    tx.onabort = () => reject(tx.error || new Error("Não li a memória local."));
+  }), 12000, "Não consegui ler os anúncios gravados.");
 }
 
 async function idbGet(store, id) {
   const db = await abrirDB();
-  return new Promise((resolve, reject) => {
+  return comTimeout(new Promise((resolve, reject) => {
     const tx = db.transaction(store, "readonly");
     const req = tx.objectStore(store).get(id);
     req.onsuccess = () => resolve(req.result || null);
     req.onerror = () => reject(req.error);
-  });
+    tx.onabort = () => reject(tx.error || new Error("Não li a memória local."));
+  }), 8000, "Não encontrei esse anúncio na memória.");
 }
 
 async function idbPut(store, value) {
   const db = await abrirDB();
-  return new Promise((resolve, reject) => {
+  return comTimeout(new Promise((resolve, reject) => {
     const tx = db.transaction(store, "readwrite");
-    tx.objectStore(store).put(value);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+    const req = tx.objectStore(store).put(value);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || tx.error);
+    tx.onabort = () => reject(tx.error || new Error("Não gravei no browser."));
+  }), 15000, "Não consegui gravar no browser. O anúncio mesmo assim aparece em baixo.");
 }
 
 async function idbDelete(store, id) {
   const db = await abrirDB();
-  return new Promise((resolve, reject) => {
+  return comTimeout(new Promise((resolve, reject) => {
     const tx = db.transaction(store, "readwrite");
-    tx.objectStore(store).delete(id);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+    const req = tx.objectStore(store).delete(id);
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error || tx.error);
+    tx.onabort = () => reject(tx.error || new Error("Não apaguei da memória."));
+  }), 8000, "Não consegui apagar da memória local.");
+}
+
+async function asBlob(data) {
+  if (!data) return null;
+  if (data instanceof Blob) return data.slice(0, data.size, data.type || "image/jpeg");
+  return new Blob([data], { type: "image/jpeg" });
 }
 
 async function hashBlob(blob) {
@@ -525,6 +543,25 @@ async function blobParaB64(blob) {
   return dataUrl.split(",")[1] || "";
 }
 
+async function fetchGemini(modelo, corpo, ms) {
+  const chave = lerChaves().gemini.trim();
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), ms);
+  try {
+    return await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": chave },
+      body: JSON.stringify(corpo),
+      signal: ctrl.signal,
+    });
+  } catch (e) {
+    if (e.name === "AbortError") throw new Error("O Gemini demorou demasiado. Tenta outra vez.");
+    throw e;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
 async function analisarGemini(blob) {
   const chave = lerChaves().gemini.trim();
   if (!chave) throw new Error("Falta a chave Gemini. Abre Chaves.");
@@ -545,11 +582,13 @@ async function analisarGemini(blob) {
   };
   let ultimo = "Não consegui analisar a foto com o Gemini.";
   for (const modelo of MODELOS_GEMINI) {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": chave },
-      body: JSON.stringify(corpo),
-    });
+    let res;
+    try {
+      res = await fetchGemini(modelo, corpo, 90000);
+    } catch (e) {
+      ultimo = String(e.message || e);
+      continue;
+    }
     if (res.status === 404) continue;
     if (res.status === 401 || res.status === 403) throw new Error("A chave Gemini foi recusada.");
     if (!res.ok) {
@@ -605,11 +644,13 @@ async function gerarFotoCena(blob, opcoes = {}) {
   };
   let ultimoErro = "O Gemini não devolveu a foto da cena.";
   for (const modelo of MODELOS_GEMINI_IMAGEM) {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": chave },
-      body: JSON.stringify(corpo),
-    });
+    let res;
+    try {
+      res = await fetchGemini(modelo, corpo, 120000);
+    } catch (e) {
+      ultimoErro = String(e.message || e);
+      continue;
+    }
     if (res.status === 404) continue;
     if (res.status === 401 || res.status === 403) throw new Error("A chave Gemini foi recusada.");
     if (!res.ok) {
@@ -826,6 +867,109 @@ async function processarTelemovel() {
   const vistos = new Set(fila.map((x) => x.id));
   const ainda = (await idbTodos("fila")).filter((x) => !vistos.has(x.id));
   if (ainda.length) await processarTelemovel();
+}
+
+async function processarFotosAgora(lista) {
+  const c = lerChaves();
+  if (!c.gemini) {
+    dialogoChaves.showModal();
+    throw new Error("Falta a chave Gemini. Abre Chaves.");
+  }
+  if (aCorrerLocal) {
+    estadoTexto.textContent = "Já estou a tratar um anúncio. Espera que acabe.";
+    return;
+  }
+  aCorrerLocal = true;
+  aEnviar = false;
+  const nome = lista[0].name || "foto.jpg";
+  const original = await asBlob(lista[0]);
+  const extras = [];
+  for (const f of lista.slice(1)) extras.push(await asBlob(f));
+  ultimo = ultimo || vazioEstado();
+  ultimo.estado = {
+    ...(ultimo.estado || {}),
+    a_correr: true,
+    atual: nome,
+    feitos: 0,
+    total: 1,
+    erro: "",
+  };
+  estadoTexto.textContent = `A analisar ${nome} com o Gemini...`;
+  barra.hidden = false;
+  barraFill.style.width = "12%";
+  acrescentarMsgLocal(`A analisar ${nome} com o Gemini...`);
+  pintar(ultimo);
+  const erros = [];
+  let analise = null;
+  let foto = null;
+  try {
+    try {
+      analise = await analisarGemini(original);
+      analise = { ...analise, ...montarTextos(analise, lerTamanho()) };
+    } catch (e) {
+      erros.push(String(e.message || e));
+    }
+    estadoTexto.textContent = `A gerar a foto de fundo...`;
+    barraFill.style.width = "40%";
+    acrescentarMsgLocal(`A gerar a foto de fundo de ${nome}...`);
+    pintar(ultimo);
+    try {
+      foto = await gerarFotoCena(original, { corrigirDefeitos: lerModoDefeitos() === "corrigir" });
+    } catch (e) {
+      erros.push(String(e.message || e));
+    }
+    if (!analise && !foto) {
+      throw new Error(erros.join(" ") || "O Gemini não tratou a foto.");
+    }
+    const motivos = precisaRevisao(analise, foto, erros);
+    const ident = `${Date.now()}-${slug(nome)}`;
+    const ficha = {
+      id: ident,
+      hash: ident,
+      ficheiro_original: nome,
+      fotoBlob: foto?.blob || original,
+      originalBlob: original,
+      extrasBlobs: extras,
+      modo_defeitos: lerModoDefeitos(),
+      custo_usd: foto?.custo_usd || 0,
+      pasta: motivos.length ? "saida/revisao" : "saida",
+      precisa_revisao: motivos.length > 0,
+      motivos_revisao: motivos,
+      incerteza_recorte: foto ? foto.incerteza : null,
+      fonte_foto: foto ? foto.fonte : null,
+      sandbox: false,
+      analise: analise || {},
+      erros,
+      processado_em: agoraIso(),
+    };
+    try {
+      await idbPut("fichas", ficha);
+    } catch (e) {
+      acrescentarMsgLocal(`Anúncio gerado; não gravei no browser: ${e.message}`);
+    }
+    aba = motivos.length ? "revisao" : "prontas";
+    abas.querySelectorAll(".aba").forEach((b) => b.classList.toggle("ativa", b.dataset.aba === aba));
+    let data;
+    try {
+      data = await estadoTelemovel();
+    } catch (e) {
+      data = vazioEstado();
+    }
+    const tem = [...(data.prontas || []), ...(data.revisao || [])].some((f) => f.id === ident);
+    if (!tem) {
+      if (motivos.length) data.revisao = [ficha, ...(data.revisao || [])];
+      else data.prontas = [ficha, ...(data.prontas || [])];
+    }
+    aCorrerLocal = false;
+    pintar(data);
+    estadoTexto.textContent = motivos.length
+      ? "Anúncio gerado — ficou para reveres."
+      : "Anúncio pronto. Já podes copiar para a Vinted.";
+    barra.hidden = false;
+    barraFill.style.width = "100%";
+  } finally {
+    aCorrerLocal = false;
+  }
 }
 
 async function aprovarLocal(id) {
@@ -1097,9 +1241,8 @@ async function enviarFicheiros(ficheiros) {
       await postJson("api/processar", {});
       estadoTexto.textContent = `A tratar a primeira foto.${extra}`;
     } else {
-      estadoTexto.textContent = `A meter o anúncio na fila...${extra}`;
-      await guardarFila(lista);
-      await processarTelemovel();
+      estadoTexto.textContent = `A tratar a foto principal...${extra}`;
+      await processarFotosAgora(lista);
     }
   } catch (e) {
     estadoTexto.textContent = String(e.message || e);
@@ -1638,7 +1781,10 @@ async function arranque() {
     }
   }
   await atualizar();
-  setInterval(atualizar, 2000);
+  setInterval(() => {
+    if (aCorrerLocal || aEnviar) return;
+    atualizar();
+  }, 2000);
   setInterval(pingBotVinted, 8000);
 }
 
