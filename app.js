@@ -261,6 +261,7 @@ const dialogoEscolher = document.getElementById("dialogo-escolher");
 let aba = "prontas";
 let ultimo = null;
 let aEnviar = false;
+let aMandarVinted = false;
 let aCorrerLocal = false;
 let modo = "telemovel";
 let botVinted = false;
@@ -1220,33 +1221,8 @@ async function enviarFicheiros(ficheiros) {
       estadoTexto.textContent = `A preparar foto ${i + 1}/${listaF.length}...${extra}`;
       lista.push(await ficheiroParaEnvio(listaF[i]));
     }
-    if (modo === "servidor") {
-      await postJson("api/opcoes", {
-        corrigir_defeitos: lerModoDefeitos() === "corrigir",
-        tamanho: lerTamanho(),
-      }).catch(() => {});
-      let principal = "";
-      for (let i = 0; i < lista.length; i += 1) {
-        estadoTexto.textContent = `A enviar foto ${i + 1}/${lista.length}...${extra}`;
-        const dados = await blobParaB64(lista[i]);
-        const corpo = await postJson("api/upload", {
-          ficheiros: [{ nome: lista[i].name, dados }],
-          so_primeira: i === 0,
-          para: i === 0 ? "" : principal,
-          tamanho: lerTamanho(),
-        });
-        if (i === 0) {
-          principal = (corpo.guardados || [])[0] || "";
-          if (!principal) throw new Error("O site não guardou a foto principal.");
-        }
-      }
-      estadoTexto.textContent = `A começar o tratamento da principal...${extra}`;
-      await postJson("api/processar", {});
-      estadoTexto.textContent = `A tratar a foto do fundo.${extra}`;
-    } else {
-      estadoTexto.textContent = `A tratar a foto principal...${extra}`;
-      await processarFotosAgora(lista);
-    }
+    estadoTexto.textContent = `A tratar a foto do fundo...${extra}`;
+    await processarFotosAgora(lista);
   } catch (e) {
     estadoTexto.textContent = String(e.message || e);
     if (!rascunhoFotos.length) rascunhoFotos = listaF;
@@ -1607,8 +1583,10 @@ lista.addEventListener("click", async (e) => {
     a.click();
   }
   if (botao.dataset.acao === "mandar-vinted") {
+    aMandarVinted = true;
     botao.disabled = true;
-    botao.textContent = "A abrir a Vinted...";
+    botao.textContent = "A preparar...";
+    estadoTexto.textContent = "A preparar o anúncio para a Vinted...";
     try {
       const ficha = [...(ultimo?.prontas || []), ...(ultimo?.revisao || [])].find((f) => f.id === cartaoEl.dataset.id);
       const img = cartaoEl.querySelector("img");
@@ -1617,15 +1595,16 @@ lista.addEventListener("click", async (e) => {
       if (!blob) throw new Error("Não encontrei a foto tratada.");
       const a = ficha?.analise || {};
       const tamanho = a.tamanho || lerTamanho();
-      const fotoEnvio = await paraJpeg(blob, 1200, 0.82);
+      botao.textContent = "A juntar fotos...";
+      const fotoEnvio = await paraJpeg(blob, 1000, 0.78);
       const fotos = [await blobParaB64(fotoEnvio)];
       const extras = ficha?.extrasBlobs?.length ? ficha.extrasBlobs : await blobsExtras(ficha);
       for (const extra of extras || []) {
         try {
-          fotos.push(await blobParaB64(await paraJpeg(extra, 1200, 0.82)));
-        } catch (e) {}
+          fotos.push(await blobParaB64(await paraJpeg(extra, 1000, 0.78)));
+        } catch (errExtra) {}
       }
-      await mandarParaVinted({
+      const resultado = await mandarParaVinted({
         titulo,
         descricao,
         marca: a.marca || "",
@@ -1634,12 +1613,17 @@ lista.addEventListener("click", async (e) => {
         foto: fotos[0],
         fotos,
       });
-      botao.textContent = "Aberto na Vinted";
+      botao.disabled = false;
+      botao.textContent = resultado === "aberto" ? "Aberto na Vinted" : "Copiado";
+      estadoTexto.textContent = resultado === "aberto"
+        ? "Abri a Vinted com o anúncio. Revê e publica tu."
+        : "Copiei título, descrição e descarreguei as fotos.";
     } catch (err) {
       botao.disabled = false;
       botao.textContent = "Copiar para a Vinted";
       estadoTexto.textContent = String(err.message || err);
     }
+    aMandarVinted = false;
   }
   if (botao.dataset.acao === "repetir") {
     botao.disabled = true;
@@ -1716,9 +1700,26 @@ function mensagemBot(tipo, extra = {}, timeoutMs = 1500) {
   });
 }
 
+function eTelemovel() {
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
+    || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+
+async function descarregarJpegs(fotos) {
+  for (let i = 0; i < fotos.length; i += 1) {
+    const a = document.createElement("a");
+    a.href = `data:image/jpeg;base64,${fotos[i]}`;
+    a.download = i === 0 ? "sapatilhas.jpg" : `extra-${i}.jpg`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    await new Promise((r) => setTimeout(r, 250));
+  }
+}
+
 async function pingBotVinted() {
   try {
-    await mensagemBot("FOTOS_SAPATILHAS_PING", {}, 800);
+    await mensagemBot("FOTOS_SAPATILHAS_PING", {}, 2500);
     botVinted = true;
     return true;
   } catch (e) {
@@ -1728,20 +1729,29 @@ async function pingBotVinted() {
 }
 
 async function mandarParaVinted({ titulo, descricao, marca, tamanho, cor, foto, fotos }) {
+  const lista = fotos || (foto ? [foto] : []);
   const ligado = await pingBotVinted();
-  if (!ligado) {
-    throw new Error("O bot da Vinted não está neste Chrome. Recarrega a extensão em chrome://extensions e abre este site no mesmo Chrome.");
-  }
-  try {
-    await mensagemBot("FOTOS_SAPATILHAS_ANUNCIO", {
-      titulo, descricao, marca, tamanho, cor, foto, fotos: fotos || (foto ? [foto] : []),
-    }, 20000);
-  } catch (e) {
-    if (String(e.message) === "timeout") {
-      throw new Error("O bot viu o pedido mas não abriu a Vinted a tempo. Recarrega a extensão e tenta outra vez.");
+  if (ligado && !eTelemovel()) {
+    estadoTexto.textContent = "A abrir a Vinted...";
+    try {
+      await mensagemBot("FOTOS_SAPATILHAS_ANUNCIO", {
+        titulo, descricao, marca, tamanho, cor, foto: lista[0], fotos: lista,
+      }, 30000);
+      return "aberto";
+    } catch (e) {
+      if (String(e.message) === "timeout") {
+        throw new Error("O bot viu o pedido mas não abriu a Vinted a tempo. Recarrega a extensão em chrome://extensions.");
+      }
+      throw e;
     }
-    throw e;
   }
+  await navigator.clipboard.writeText(`${titulo}\n\n${descricao}`.trim()).catch(() => {});
+  await descarregarJpegs(lista);
+  if (eTelemovel()) {
+    estadoTexto.textContent = "Copiei título e descrição e descarreguei as fotos. No Chrome do PC o bot cola na Vinted.";
+    return "copiado";
+  }
+  throw new Error("Copiei título e descrição e descarreguei as fotos. Recarrega a extensão em chrome://extensions (Vinted Bot Pro) e tenta outra vez neste Chrome.");
 }
 
 function fichaPorId(id) {
@@ -1850,7 +1860,7 @@ async function arranque() {
   }
   await atualizar();
   setInterval(() => {
-    if (aCorrerLocal || aEnviar) return;
+    if (aCorrerLocal || aEnviar || aMandarVinted) return;
     atualizar();
   }, 2000);
   setInterval(pingBotVinted, 8000);
