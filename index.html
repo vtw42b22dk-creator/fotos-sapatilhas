@@ -24,7 +24,7 @@
       <div>
         <h1>Martim Bot Pro</h1>
         <p class="slogan"><span class="ponto-vivo"></span><span id="olho">Fotos das sapatilhas</span></p>
-        <p class="sub">Novo anúncio → tamanho → foto. Só a primeira foto vai para o fundo do exemplo.</p>
+        <p class="sub">Novo anúncio → tamanho → fotos. A primeira ganha o fundo; as outras vão para a Vinted.</p>
       </div>
     </div>
     <div class="selos" id="selos"></div>
@@ -34,16 +34,14 @@
     <section class="zona-entrada" id="zona">
       <div class="drop" id="drop">
         <input id="ficheiro" type="file" accept="image/jpeg,image/png,image/webp,image/*" multiple hidden>
-        <input id="camara" type="file" accept="image/*" capture="environment" hidden>
+        <input id="camara" type="file" accept="image/*" capture="environment" multiple hidden>
         <p class="drop-titulo">Novo anúncio</p>
-        <p id="ajuda-entrada">Indica o tamanho, depois tira foto ou escolhe da galeria. Se meteres várias, só a primeira ganha o fundo.</p>
+        <p id="ajuda-entrada">Indica o tamanho e clica em Novo anúncio. A primeira foto é a principal (fundo); as outras vão extra para a Vinted.</p>
         <label class="tamanho-label">Tamanho
           <input class="texto" id="tamanho-anuncio" inputmode="numeric" placeholder="Ex: 42" autocomplete="off">
         </label>
         <div class="linha-botoes centro">
           <button type="button" class="btn principal" id="novo-anuncio">Novo anúncio</button>
-          <button type="button" class="btn" id="tirar">Tirar foto</button>
-          <button type="button" class="btn" id="escolher">Galeria</button>
         </div>
       </div>
       <div class="acoes">
@@ -63,7 +61,7 @@
           <button type="button" class="btn ghost" id="abrir-chaves">Chaves</button>
           <button type="button" class="btn ghost" id="ligar-telemovel">Enviar chave ao telemóvel</button>
         </div>
-        <p class="estado" id="estado-texto">Clica em Novo anúncio, mete o tamanho e a foto.</p>
+        <p class="estado" id="estado-texto">Clica em Novo anúncio, mete o tamanho e as fotos.</p>
         <div class="barra" hidden id="barra"><span id="barra-fill"></span></div>
         <ul class="log" id="log"></ul>
       </div>
@@ -79,6 +77,26 @@
 
     <section id="lista" class="lista"></section>
   </main>
+
+  <dialog class="dialogo" id="dialogo-fotos">
+    <h2>Fotos do anúncio</h2>
+    <p class="meta">A primeira foto é a principal — vai para o fundo. As outras ficam extra e o bot cola-as todas na Vinted, com o título e a descrição.</p>
+    <div class="menu-coluna">
+      <button type="button" class="btn principal" id="menu-tirar">Tirar fotos</button>
+      <button type="button" class="btn" id="menu-submeter">Submeter fotos</button>
+      <button type="button" class="btn ghost" id="fechar-fotos">Fechar</button>
+    </div>
+  </dialog>
+
+  <dialog class="dialogo" id="dialogo-mais">
+    <h2>Mais fotos?</h2>
+    <p class="meta" id="mais-texto">A principal já está. Podes acrescentar extras para a Vinted, ou tratar já o anúncio.</p>
+    <div class="menu-coluna">
+      <button type="button" class="btn" id="mais-tirar">Tirar outra</button>
+      <button type="button" class="btn" id="mais-galeria">Submeter da galeria</button>
+      <button type="button" class="btn principal" id="mais-tratar">Tratar anúncio</button>
+    </div>
+  </dialog>
 
   <dialog class="dialogo" id="dialogo-corrigir">
     <form method="dialog" id="form-corrigir">

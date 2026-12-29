@@ -242,8 +242,6 @@ const ESQUEMA_GEMINI = {
 const drop = document.getElementById("drop");
 const input = document.getElementById("ficheiro");
 const camara = document.getElementById("camara");
-const escolher = document.getElementById("escolher");
-const tirar = document.getElementById("tirar");
 const processar = document.getElementById("processar");
 const estadoTexto = document.getElementById("estado-texto");
 const barra = document.getElementById("barra");
@@ -258,6 +256,8 @@ const dialogoChaves = document.getElementById("dialogo-chaves");
 const formChaves = document.getElementById("form-chaves");
 const dialogoCorrigir = document.getElementById("dialogo-corrigir");
 const formCorrigir = document.getElementById("form-corrigir");
+const dialogoFotos = document.getElementById("dialogo-fotos");
+const dialogoMais = document.getElementById("dialogo-mais");
 
 let aba = "prontas";
 let ultimo = null;
@@ -266,6 +266,8 @@ let aCorrerLocal = false;
 let modo = "telemovel";
 let botVinted = false;
 let corrigirId = "";
+let rascunhoFotos = [];
+let aAdicionarExtra = false;
 const urlsBlob = new Map();
 
 function esc(v) {
@@ -907,6 +909,16 @@ function fotoSrc(ficha) {
   return urlFicheiro(ficha.foto_final);
 }
 
+function extrasHtml(ficha) {
+  const extras = ficha.extrasBlobs || [];
+  if (!extras.length) return "";
+  const thumbs = extras.map((blob, i) => {
+    const src = blobUrl(`${ficha.id}-x${i}`, blob);
+    return src ? `<img src="${esc(src)}" alt="extra ${i + 1}">` : "";
+  }).join("");
+  return `<div class="extras">${thumbs}<p class="meta">${extras.length} extra(s) vão para a Vinted sem fundo</p></div>`;
+}
+
 function cartao(ficha, rever) {
   const a = ficha.analise || {};
   const foto = fotoSrc(ficha);
@@ -921,7 +933,7 @@ function cartao(ficha, rever) {
         ${defeitosHtml(a)}
         <p class="meta">Confiança da análise ${esc(a.confianca ?? "—")}</p>
         ${motivos ? `<p class="meta">${esc(motivos)}</p>` : ""}
-        ${ficha.extrasBlobs?.length ? `<p class="meta">${ficha.extrasBlobs.length} foto(s) extra vão para a Vinted sem fundo.</p>` : ""}
+        ${extrasHtml(ficha)}
         <label>Título
           <input class="texto" data-campo="titulo" value="">
         </label>
@@ -1041,14 +1053,110 @@ function preencherChaves() {
   document.getElementById("chave-gemini").value = c.gemini;
 }
 
-escolher.addEventListener("click", () => input.click());
-tirar.addEventListener("click", () => camara.click());
+function fecharDialogosFotos() {
+  dialogoFotos?.close();
+  dialogoMais?.close();
+}
+
+function copiarFicheiro(f) {
+  try {
+    return new File([f], f.name || "foto.jpg", { type: f.type || "image/jpeg", lastModified: Date.now() });
+  } catch (e) {
+    return f.slice(0, f.size, f.type || "image/jpeg");
+  }
+}
+
+function textoMaisFotos() {
+  const n = rascunhoFotos.length;
+  const extras = Math.max(0, n - 1);
+  const el = document.getElementById("mais-texto");
+  if (!el) return;
+  if (n <= 1) {
+    el.textContent = "A principal já está (vai para o fundo). Podes acrescentar extras para a Vinted, ou tratar já o anúncio.";
+  } else {
+    el.textContent = `Principal + ${extras} extra(s) para a Vinted. Queres mais, ou trato já o anúncio?`;
+  }
+}
+
+function abrirCaptura(el) {
+  const n = rascunhoFotos.length;
+  const aoFoco = () => {
+    window.removeEventListener("focus", aoFoco);
+    setTimeout(() => {
+      if (rascunhoFotos.length === n && n > 0) abrirMaisFotos();
+    }, 500);
+  };
+  window.addEventListener("focus", aoFoco);
+  el.click();
+}
+
+function abrirMenuFotos() {
+  if (!exigirTamanho()) return;
+  aAdicionarExtra = false;
+  dialogoFotos?.showModal();
+}
+
+function abrirMaisFotos() {
+  textoMaisFotos();
+  dialogoMais?.showModal();
+}
+
+function receberFotos(ficheiros, origem) {
+  const lista = [...(ficheiros || [])].filter((f) => f && f.size).map(copiarFicheiro);
+  if (!lista.length) return;
+  if (aAdicionarExtra || rascunhoFotos.length) {
+    rascunhoFotos.push(...lista);
+    aAdicionarExtra = false;
+    abrirMaisFotos();
+    return;
+  }
+  rascunhoFotos = lista;
+  if (origem === "galeria" && lista.length > 1) {
+    enviarRascunho();
+    return;
+  }
+  abrirMaisFotos();
+}
+
+async function enviarRascunho() {
+  const lista = rascunhoFotos.slice();
+  rascunhoFotos = [];
+  aAdicionarExtra = false;
+  fecharDialogosFotos();
+  if (!lista.length) return;
+  await enviarFicheiros(lista);
+}
+
+document.getElementById("menu-tirar")?.addEventListener("click", () => {
+  aAdicionarExtra = false;
+  dialogoFotos?.close();
+  abrirCaptura(camara);
+});
+document.getElementById("menu-submeter")?.addEventListener("click", () => {
+  aAdicionarExtra = false;
+  dialogoFotos?.close();
+  abrirCaptura(input);
+});
+document.getElementById("fechar-fotos")?.addEventListener("click", () => dialogoFotos?.close());
+document.getElementById("mais-tirar")?.addEventListener("click", () => {
+  aAdicionarExtra = true;
+  dialogoMais?.close();
+  abrirCaptura(camara);
+});
+document.getElementById("mais-galeria")?.addEventListener("click", () => {
+  aAdicionarExtra = true;
+  dialogoMais?.close();
+  abrirCaptura(input);
+});
+document.getElementById("mais-tratar")?.addEventListener("click", () => enviarRascunho());
+
 input.addEventListener("change", () => {
-  enviarFicheiros(input.files);
+  const origem = aAdicionarExtra || rascunhoFotos.length ? "extra" : "galeria";
+  receberFotos(input.files, origem);
   input.value = "";
 });
 camara.addEventListener("change", () => {
-  enviarFicheiros(camara.files);
+  receberFotos(camara.files, "camara");
   camara.value = "";
 });
 
@@ -1103,17 +1211,16 @@ formChaves.addEventListener("submit", (e) => {
 });
 
 document.getElementById("novo-anuncio").addEventListener("click", () => {
-  document.getElementById("tamanho-anuncio")?.focus();
-  if (!exigirTamanho()) return;
-  estadoTexto.textContent = "Tamanho guardado. Tira a foto ou escolhe da galeria.";
+  rascunhoFotos = [];
+  aAdicionarExtra = false;
+  abrirMenuFotos();
 });
 document.getElementById("tamanho-anuncio")?.addEventListener("change", () => gravarTamanho(lerTamanho()));
 document.getElementById("tamanho-anuncio")?.addEventListener("blur", () => gravarTamanho(lerTamanho()));
 document.getElementById("tamanho-anuncio")?.addEventListener("keydown", (e) => {
   if (e.key !== "Enter") return;
   e.preventDefault();
-  if (!exigirTamanho()) return;
-  estadoTexto.textContent = "Tamanho guardado. Tira a foto ou escolhe da galeria.";
+  abrirMenuFotos();
 });
 
 processar.addEventListener("click", async () => {
@@ -1210,7 +1317,7 @@ lista.addEventListener("click", async (e) => {
       botao.textContent = "Aberto na Vinted";
     } catch (err) {
       botao.disabled = false;
-      botao.textContent = "Mandar para a Vinted";
+      botao.textContent = "Copiar para a Vinted";
       estadoTexto.textContent = String(err.message || err);
     }
   }
@@ -1387,7 +1494,7 @@ async function arranque() {
   await pingBotVinted();
   if (modo === "telemovel") {
     document.getElementById("ajuda-entrada").textContent =
-      "Novo anúncio: tamanho, depois foto. Só a primeira vai para o fundo. Copiar para a Vinted no Chrome do computador com o bot.";
+      "Novo anúncio: tamanho, depois tira ou submete fotos. A primeira vai para o fundo. Copiar para a Vinted no Chrome do PC cola a editada, as extras, o título e a descrição.";
     if (!lerChaves().gemini) {
       estadoTexto.textContent = "Falta a chave Gemini. No computador, carrega em Enviar chave ao telemóvel e abre a ligação aqui uma vez.";
     }
