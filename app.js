@@ -517,11 +517,13 @@ async function pngParaJpeg(blob) {
 }
 
 async function blobParaB64(blob) {
-  const buf = await blob.arrayBuffer();
-  const bytes = new Uint8Array(buf);
-  let bin = "";
-  for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
-  return btoa(bin);
+  const dataUrl = await new Promise((resolve, reject) => {
+    const leitor = new FileReader();
+    leitor.onload = () => resolve(String(leitor.result || ""));
+    leitor.onerror = () => reject(new Error("Não li a foto."));
+    leitor.readAsDataURL(blob);
+  });
+  return dataUrl.split(",")[1] || "";
 }
 
 async function analisarGemini(blob) {
@@ -886,6 +888,9 @@ function pintar(data) {
       : "A começar...";
     barra.hidden = false;
     barraFill.style.width = `${total ? Math.round((feitos / total) * 100) : 8}%`;
+  } else if (aEnviar) {
+    barra.hidden = false;
+    barraFill.style.width = barraFill.style.width || "10%";
   } else if (estado.erro) {
     estadoTexto.textContent = estado.erro;
     barra.hidden = true;
@@ -1005,50 +1010,85 @@ function exigirTamanho() {
   return "";
 }
 
+function nomeJpeg(nome) {
+  const base = String(nome || "foto.jpg").replace(/\.[^.]+$/, "").trim() || "foto";
+  return `${base}.jpg`;
+}
+
+async function ficheiroParaEnvio(f) {
+  try {
+    const jpeg = await paraJpeg(f, 1800, 0.86);
+    return new File([jpeg], nomeJpeg(f.name), { type: "image/jpeg", lastModified: Date.now() });
+  } catch (e) {
+    const tipo = String(f.type || "");
+    const nome = String(f.name || "");
+    if (tipo.includes("jpeg") || tipo.includes("jpg") || /\.jpe?g$/i.test(nome)) return f;
+    throw new Error("Não consegui ler uma das fotos. Se for HEIC, abre-a e guarda em JPEG.");
+  }
+}
+
+async function postJson(url, body, timeoutMs = 45000) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: ctrl.signal,
+    });
+    const corpo = await res.json().catch(() => ({}));
+    if (!res.ok || corpo.ok === false) {
+      throw new Error(corpo.erro || `O site não aceitou o pedido (${res.status}).`);
+    }
+    return corpo;
+  } catch (e) {
+    if (e.name === "AbortError") throw new Error("O envio das fotos demorou demasiado.");
+    throw e;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
 async function enviarFicheiros(ficheiros) {
   const listaF = [...ficheiros].filter((f) => f && f.size);
   if (!listaF.length) return;
   if (!exigirTamanho()) return;
   aEnviar = true;
   processar.disabled = true;
-  const extra = listaF.length > 1 ? ` Usei só a primeira para o fundo (${listaF.length - 1} extra).` : "";
-  estadoTexto.textContent = `A tratar o anúncio...${extra}`;
+  const extra = listaF.length > 1 ? ` A primeira vai para o fundo (${listaF.length - 1} extra).` : "";
   try {
+    const lista = [];
+    for (let i = 0; i < listaF.length; i += 1) {
+      estadoTexto.textContent = `A preparar foto ${i + 1}/${listaF.length}...${extra}`;
+      lista.push(await ficheiroParaEnvio(listaF[i]));
+    }
     if (modo === "servidor") {
-      const payload = [];
-      for (const f of listaF) {
-        const dados = await new Promise((resolve, reject) => {
-          const leitor = new FileReader();
-          leitor.onload = () => resolve(String(leitor.result || "").split(",")[1] || "");
-          leitor.onerror = () => reject(new Error("Não li a foto."));
-          leitor.readAsDataURL(f);
-        });
-        payload.push({ nome: f.name, dados });
-      }
-      await fetch("api/opcoes", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          corrigir_defeitos: lerModoDefeitos() === "corrigir",
-          tamanho: lerTamanho(),
-        }),
+      await postJson("api/opcoes", {
+        corrigir_defeitos: lerModoDefeitos() === "corrigir",
+        tamanho: lerTamanho(),
       }).catch(() => {});
-      const res = await fetch("api/upload", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ficheiros: payload, so_primeira: true, tamanho: lerTamanho() }),
-      });
-      const corpo = await res.json();
-      if (!res.ok || corpo.ok === false) {
-        estadoTexto.textContent = corpo.erro || "Não consegui guardar as fotos.";
-      } else {
-        const proc = await fetch("api/processar", { method: "POST" });
-        const procCorpo = await proc.json().catch(() => ({}));
-        if (!proc.ok || procCorpo.ok === false) estadoTexto.textContent = procCorpo.erro || "Não consegui processar.";
-        else estadoTexto.textContent = `A tratar a primeira foto.${extra}`;
+      let principal = "";
+      for (let i = 0; i < lista.length; i += 1) {
+        estadoTexto.textContent = `A enviar foto ${i + 1}/${lista.length}...${extra}`;
+        const dados = await blobParaB64(lista[i]);
+        const corpo = await postJson("api/upload", {
+          ficheiros: [{ nome: lista[i].name, dados }],
+          so_primeira: i === 0,
+          para: i === 0 ? "" : principal,
+          tamanho: lerTamanho(),
+        });
+        if (i === 0) {
+          principal = (corpo.guardados || [])[0] || "";
+          if (!principal) throw new Error("O site não guardou a foto principal.");
+        }
       }
+      estadoTexto.textContent = `A começar o tratamento da principal...${extra}`;
+      await postJson("api/processar", {});
+      estadoTexto.textContent = `A tratar a primeira foto.${extra}`;
     } else {
-      await guardarFila(listaF);
+      estadoTexto.textContent = `A meter o anúncio na fila...${extra}`;
+      await guardarFila(lista);
       await processarTelemovel();
     }
   } catch (e) {

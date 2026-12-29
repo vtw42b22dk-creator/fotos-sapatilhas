@@ -1181,38 +1181,65 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception as e:
             self._json(400, {"ok": False, "erro": str(e)})
 
+    def _gravar_bytes_foto(self, item: dict) -> tuple[str, bytes]:
+        nome = Path(str(item.get("nome") or "foto.jpg")).name
+        ext = Path(nome).suffix.lower()
+        if ext not in EXTENSOES:
+            if not ext:
+                ext = ".jpg"
+                nome = f"{nome}{ext}"
+            else:
+                raise RuntimeError(f"Formato não suportado: {nome}")
+        bruto = base64.b64decode(item.get("dados") or "")
+        if not bruto:
+            raise RuntimeError(f"Ficheiro vazio: {nome}")
+        return nome, bruto
+
     def _upload(self):
         dados = self._ler_json()
         ficheiros = dados.get("ficheiros") or []
         if not isinstance(ficheiros, list) or not ficheiros:
             raise RuntimeError("Não recebi nenhuma foto.")
-        so_primeira = bool(dados.get("so_primeira"))
-        extras_items = []
-        if so_primeira and len(ficheiros) > 1:
-            extras_items = ficheiros[1:]
-            ficheiros = ficheiros[:1]
         if dados.get("tamanho"):
             opcoes = ler_opcoes()
             opcoes["tamanho"] = str(dados.get("tamanho") or "").strip()
             gravar_opcoes(opcoes)
         garantir_pastas()
+        para = Path(str(dados.get("para") or "")).name
         guardados = []
         ignorados = []
+        if para:
+            if not (ENTRADA / para).exists():
+                raise RuntimeError("Não encontrei a foto principal para estes extras.")
+            pasta_ex = EXTRAS / para
+            pasta_ex.mkdir(parents=True, exist_ok=True)
+            ja = len([p for p in pasta_ex.iterdir() if p.is_file() and p.suffix.lower() in EXTENSOES])
+            for i, item in enumerate(ficheiros, start=1):
+                try:
+                    nome, bruto = self._gravar_bytes_foto(item)
+                except RuntimeError as e:
+                    ignorados.append({"nome": str(item.get("nome") or "foto"), "motivo": str(e)})
+                    continue
+                ext = Path(nome).suffix.lower() or ".jpg"
+                alvo = pasta_ex / f"extra-{ja + i}{ext}"
+                alvo.write_bytes(bruto)
+                guardados.append(alvo.name)
+            acrescentar_msg(f"Guardei {len(guardados)} extra(s) para a Vinted.")
+            self._json(200, {"ok": True, "guardados": guardados, "ignorados": ignorados})
+            return
+        so_primeira = bool(dados.get("so_primeira"))
+        extras_items = []
+        if so_primeira and len(ficheiros) > 1:
+            extras_items = ficheiros[1:]
+            ficheiros = ficheiros[:1]
         carimbo = int(time.time() * 1000)
         for item in ficheiros:
-            nome = Path(str(item.get("nome") or "foto.jpg")).name
-            ext = Path(nome).suffix.lower()
-            if ext not in EXTENSOES:
-                if not ext:
-                    ext = ".jpg"
-                    nome = f"{nome}{ext}"
-                else:
-                    ignorados.append({"nome": nome, "motivo": "Formato não suportado."})
-                    continue
-            bruto = base64.b64decode(item.get("dados") or "")
-            if not bruto:
-                ignorados.append({"nome": nome, "motivo": "Ficheiro vazio."})
+            try:
+                nome, bruto = self._gravar_bytes_foto(item)
+            except RuntimeError as e:
+                ignorados.append({"nome": str(item.get("nome") or "foto"), "motivo": str(e)})
                 continue
+            ext = Path(nome).suffix.lower() or ".jpg"
             destino = ENTRADA / f"{Path(nome).stem}-{carimbo}{ext}"
             n = 1
             while destino.exists():
@@ -1220,18 +1247,21 @@ class Handler(SimpleHTTPRequestHandler):
                 destino = ENTRADA / f"{Path(nome).stem}-{carimbo}-{n}{ext}"
             destino.write_bytes(bruto)
             guardados.append(destino.name)
+            acrescentar_msg(f"Recebi {destino.name} para tratar.")
             if extras_items:
                 pasta_ex = EXTRAS / destino.name
                 pasta_ex.mkdir(parents=True, exist_ok=True)
                 for i, extra in enumerate(extras_items, start=1):
-                    enome = Path(str(extra.get("nome") or f"extra-{i}.jpg")).name
-                    eext = Path(enome).suffix.lower()
+                    try:
+                        _, ebruto = self._gravar_bytes_foto(extra)
+                    except RuntimeError:
+                        continue
+                    eext = Path(str(extra.get("nome") or "extra.jpg")).suffix.lower()
                     if eext not in EXTENSOES:
                         eext = ".jpg"
-                    ebruto = base64.b64decode(extra.get("dados") or "")
-                    if not ebruto:
-                        continue
                     (pasta_ex / f"extra-{i}{eext}").write_bytes(ebruto)
+        if not guardados:
+            raise RuntimeError("Não consegui guardar nenhuma foto.")
         self._json(200, {"ok": True, "guardados": guardados, "ignorados": ignorados})
 
     def _processar(self):
