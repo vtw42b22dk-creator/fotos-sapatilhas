@@ -31,6 +31,7 @@ PROCESSADAS = RAIZ / "processadas"
 DADOS = RAIZ / "dados"
 REGISTO = DADOS / "registo.json"
 TRABALHO = DADOS / "trabalho"
+EXTRAS = DADOS / "extras"
 FUNDO = RAIZ / "fundo.jpg"
 EXEMPLO = RAIZ / "exemplo.jpg"
 CSV_FICHAS = SAIDA / "fichas.csv"
@@ -279,7 +280,7 @@ def carregar_env() -> dict:
 
 
 def garantir_pastas() -> None:
-    for pasta in (ENTRADA, SAIDA, REVISAO, PROCESSADAS, DADOS, TRABALHO):
+    for pasta in (ENTRADA, SAIDA, REVISAO, PROCESSADAS, DADOS, TRABALHO, EXTRAS):
         pasta.mkdir(parents=True, exist_ok=True)
 
 
@@ -767,10 +768,27 @@ def apagar_se_existe(rel: str | None) -> None:
         pass
 
 
+def apanhar_extras(nome_entrada: str, ident: str) -> list[str]:
+    pasta = EXTRAS / nome_entrada
+    if not pasta.is_dir():
+        return []
+    destino_pasta = PROCESSADAS / f"{ident}-extras"
+    destino_pasta.mkdir(parents=True, exist_ok=True)
+    rels = []
+    for p in sorted(pasta.iterdir()):
+        if not p.is_file() or p.suffix.lower() not in EXTENSOES:
+            continue
+        alvo = destino_pasta / p.name
+        if alvo.exists():
+            alvo = destino_pasta / f"{p.stem}-{int(time.time())}{p.suffix}"
+        shutil.move(str(p), str(alvo))
+        rels.append(str(alvo.relative_to(RAIZ)).replace("\\", "/"))
+    shutil.rmtree(pasta, ignore_errors=True)
+    return rels
+
+
 def processar_ficheiro(caminho: Path, env: dict, registo: dict) -> dict:
     digest = hash_ficheiro(caminho)
-    existente = None
-    trabalho = {}
     erros = []
     analise = None
     foto_info = None
@@ -841,6 +859,7 @@ def processar_ficheiro(caminho: Path, env: dict, registo: dict) -> dict:
     else:
         destino_original = mover_sem_apagar(caminho, PROCESSADAS)
     ficha["original_guardada"] = str(destino_original.relative_to(RAIZ)).replace("\\", "/")
+    ficha["extras_guardadas"] = apanhar_extras(caminho.name, ident)
     ficha_path = pasta_destino / f"{ident}.json"
     ficha["ficha"] = str(ficha_path.relative_to(RAIZ)).replace("\\", "/")
     ficha_path.write_text(json.dumps(ficha, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -876,30 +895,38 @@ def processar_novas() -> None:
                 return
 
             registo = ler_registo()
-            ficheiros = listar_imagens(ENTRADA)
-            with estado_lock:
-                ESTADO["a_correr"] = True
-                ESTADO["feitos"] = 0
-                ESTADO["total"] = len(ficheiros)
-                ESTADO["atual"] = ""
-                ESTADO["erro"] = ""
-            if not ficheiros:
-                acrescentar_msg("Não há fotos novas na pasta entrada do site.")
-                return
-
-            acrescentar_msg(f"Encontrei {len(ficheiros)} foto(s) para tratar.")
-            for i, caminho in enumerate(ficheiros, start=1):
+            feitos = 0
+            tentados = set()
+            primeira_ronda = True
+            while True:
+                ficheiros = [p for p in listar_imagens(ENTRADA) if p.resolve() not in tentados]
                 with estado_lock:
-                    ESTADO["atual"] = caminho.name
-                    ESTADO["feitos"] = i - 1
-                try:
-                    processar_ficheiro(caminho, env, registo)
-                    registo = ler_registo()
-                except Exception as e:
-                    acrescentar_msg(f"Erro em {caminho.name}: {e}")
-                    traceback.print_exc()
-                with estado_lock:
-                    ESTADO["feitos"] = i
+                    ESTADO["a_correr"] = True
+                    ESTADO["feitos"] = feitos
+                    ESTADO["total"] = feitos + len(ficheiros)
+                    ESTADO["atual"] = ""
+                    ESTADO["erro"] = ""
+                if not ficheiros:
+                    if primeira_ronda:
+                        acrescentar_msg("Não há fotos novas na pasta entrada do site.")
+                    break
+                acrescentar_msg(f"Encontrei {len(ficheiros)} foto(s) para tratar.")
+                primeira_ronda = False
+                for caminho in ficheiros:
+                    tentados.add(caminho.resolve())
+                    with estado_lock:
+                        ESTADO["atual"] = caminho.name
+                        ESTADO["feitos"] = feitos
+                        ESTADO["total"] = feitos + len(ficheiros)
+                    try:
+                        processar_ficheiro(caminho, env, registo)
+                        registo = ler_registo()
+                    except Exception as e:
+                        acrescentar_msg(f"Erro em {caminho.name}: {e}")
+                        traceback.print_exc()
+                    feitos += 1
+                    with estado_lock:
+                        ESTADO["feitos"] = feitos
         finally:
             with estado_lock:
                 ESTADO["a_correr"] = False
@@ -1057,6 +1084,13 @@ class Handler(SimpleHTTPRequestHandler):
     def log_message(self, format, *args):
         print("[%s] %s" % (self.log_date_time_string(), format % args))
 
+    def end_headers(self):
+        caminho = (self.path or "").split("?", 1)[0].lower()
+        if caminho.endswith((".js", ".css", ".html", ".webmanifest")) or caminho in {"/", "/index.html"}:
+            self.send_header("Cache-Control", "no-store, max-age=0")
+            self.send_header("Pragma", "no-cache")
+        super().end_headers()
+
     def _json(self, codigo: int, payload: dict) -> None:
         corpo = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(codigo)
@@ -1153,11 +1187,10 @@ class Handler(SimpleHTTPRequestHandler):
         if not isinstance(ficheiros, list) or not ficheiros:
             raise RuntimeError("Não recebi nenhuma foto.")
         so_primeira = bool(dados.get("so_primeira"))
+        extras_items = []
         if so_primeira and len(ficheiros) > 1:
-            extras_n = len(ficheiros) - 1
+            extras_items = ficheiros[1:]
             ficheiros = ficheiros[:1]
-        else:
-            extras_n = 0
         if dados.get("tamanho"):
             opcoes = ler_opcoes()
             opcoes["tamanho"] = str(dados.get("tamanho") or "").strip()
@@ -1165,27 +1198,40 @@ class Handler(SimpleHTTPRequestHandler):
         garantir_pastas()
         guardados = []
         ignorados = []
+        carimbo = int(time.time() * 1000)
         for item in ficheiros:
             nome = Path(str(item.get("nome") or "foto.jpg")).name
             ext = Path(nome).suffix.lower()
             if ext not in EXTENSOES:
-                ignorados.append({"nome": nome, "motivo": "Formato não suportado."})
-                continue
+                if not ext:
+                    ext = ".jpg"
+                    nome = f"{nome}{ext}"
+                else:
+                    ignorados.append({"nome": nome, "motivo": "Formato não suportado."})
+                    continue
             bruto = base64.b64decode(item.get("dados") or "")
             if not bruto:
                 ignorados.append({"nome": nome, "motivo": "Ficheiro vazio."})
                 continue
-            digest = hashlib.sha256(bruto).hexdigest()
-            destino = ENTRADA / nome
-            if destino.exists():
-                destino = ENTRADA / f"{Path(nome).stem}-{digest[:6]}{ext}"
+            destino = ENTRADA / f"{Path(nome).stem}-{carimbo}{ext}"
+            n = 1
+            while destino.exists():
+                n += 1
+                destino = ENTRADA / f"{Path(nome).stem}-{carimbo}-{n}{ext}"
             destino.write_bytes(bruto)
             guardados.append(destino.name)
-        if extras_n:
-            ignorados.append({
-                "nome": f"{extras_n} extra(s)",
-                "motivo": "Só a primeira foto vai para o fundo. As outras ficam de fora neste modo local.",
-            })
+            if extras_items:
+                pasta_ex = EXTRAS / destino.name
+                pasta_ex.mkdir(parents=True, exist_ok=True)
+                for i, extra in enumerate(extras_items, start=1):
+                    enome = Path(str(extra.get("nome") or f"extra-{i}.jpg")).name
+                    eext = Path(enome).suffix.lower()
+                    if eext not in EXTENSOES:
+                        eext = ".jpg"
+                    ebruto = base64.b64decode(extra.get("dados") or "")
+                    if not ebruto:
+                        continue
+                    (pasta_ex / f"extra-{i}{eext}").write_bytes(ebruto)
         self._json(200, {"ok": True, "guardados": guardados, "ignorados": ignorados})
 
     def _processar(self):

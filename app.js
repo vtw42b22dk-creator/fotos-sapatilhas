@@ -1084,24 +1084,29 @@ function pedirFotos({ camera = false } = {}) {
     if (!camera) el.multiple = true;
     else el.setAttribute("capture", "environment");
     el.className = "sr-file";
+    el.value = "";
     document.body.appendChild(el);
     let feito = false;
-    const abertoEm = Date.now();
+    const ios = /iP(hone|ad|od)/.test(navigator.userAgent)
+      || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
     const acabar = (files) => {
       if (feito) return;
       feito = true;
+      clearTimeout(limite);
       window.removeEventListener("focus", aoFoco);
-      setTimeout(() => el.remove(), 50);
+      setTimeout(() => el.remove(), 0);
       resolve((files || []).filter((f) => f && f.size));
     };
     const aoFoco = () => {
-      if (Date.now() - abertoEm < 600) return;
+      if (!ios) return;
       setTimeout(() => {
         if (!feito) acabar([...(el.files || [])]);
-      }, 900);
+      }, 1200);
     };
     el.addEventListener("change", () => acabar([...(el.files || [])]));
-    window.addEventListener("focus", aoFoco);
+    el.addEventListener("cancel", () => acabar([]));
+    if (ios) window.addEventListener("focus", aoFoco);
+    const limite = setTimeout(() => acabar([...(el.files || [])]), 5 * 60 * 1000);
     el.click();
   });
 }
@@ -1168,7 +1173,7 @@ async function repetirFicha(id) {
     const ficha = fichaPorId(id);
     if (!ficha) throw new Error("Não encontrei esse par.");
     original = await blobOriginal(ficha);
-    extras = [];
+    extras = await blobsExtras(ficha);
     nome = ficha.ficheiro_original || nome;
   }
   if (!original) throw new Error("Não tenho a foto original para repetir.");
@@ -1193,9 +1198,10 @@ async function enviarRascunho() {
 async function escolherDoMenu(camera, extra) {
   const substitui = aRepetirPrincipal;
   aRepetirPrincipal = false;
-  fecharDialogosFotos();
   aAdicionarExtra = Boolean(extra) && !substitui;
-  const files = await pedirFotos({ camera });
+  const pedido = pedirFotos({ camera });
+  fecharDialogosFotos();
+  const files = await pedido;
   receberFotos(files, substitui ? "principal" : (extra ? "extra" : (camera ? "camara" : "galeria")));
 }
 
@@ -1366,7 +1372,8 @@ lista.addEventListener("click", async (e) => {
       const tamanho = a.tamanho || lerTamanho();
       const fotoEnvio = await paraJpeg(blob, 1200, 0.82);
       const fotos = [await blobParaB64(fotoEnvio)];
-      for (const extra of ficha?.extrasBlobs || []) {
+      const extras = ficha?.extrasBlobs?.length ? ficha.extrasBlobs : await blobsExtras(ficha);
+      for (const extra of extras || []) {
         try {
           fotos.push(await blobParaB64(await paraJpeg(extra, 1200, 0.82)));
         } catch (e) {}
@@ -1501,6 +1508,19 @@ async function blobOriginal(ficha) {
     if (res.ok) return res.blob();
   }
   throw new Error("Não tenho a foto original deste par. Carrega-a outra vez.");
+}
+
+async function blobsExtras(ficha) {
+  if (ficha?.extrasBlobs?.length) return ficha.extrasBlobs;
+  const rels = ficha?.extras_guardadas || [];
+  const out = [];
+  for (const rel of rels) {
+    try {
+      const res = await fetch(urlFicheiro(rel));
+      if (res.ok) out.push(await res.blob());
+    } catch (e) {}
+  }
+  return out;
 }
 
 async function aplicarCorrecao(id, pedido) {
