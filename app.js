@@ -19,7 +19,7 @@ const MODELOS_GEMINI_IMAGEM = [
 ];
 const LIMITE_CONFIANCA = 0.55;
 const DB_NOME = "fotos-sapatilhas";
-const DB_VER = 1;
+const DB_VER = 2;
 
 const PROMPT_GEMINI = `És um avaliador de sapatilhas usadas para anúncios na Vinted.
 Analisa APENAS o que está visível na fotografia original. Não inventes marca, modelo, cores nem tamanho.
@@ -278,19 +278,67 @@ function esc(v) {
   }[c]));
 }
 
+const PAGINA_TELEMOVEL = "https://vtw42b22dk-creator.github.io/fotos-sapatilhas/";
+
+function chavePredefinida() {
+  return String(window.FOTOS_CHAVE_GEMINI || "").trim();
+}
+
+function importarChaveDaLigacao() {
+  try {
+    const hash = new URLSearchParams(String(location.hash || "").replace(/^#/, ""));
+    const busca = new URLSearchParams(location.search);
+    const g = String(hash.get("g") || busca.get("g") || "").trim();
+    if (!g) return false;
+    localStorage.setItem(KEYS.gemini, g);
+    history.replaceState({}, "", `${location.pathname}${location.search}`.replace(/[?&]g=[^&]*/g, "").replace(/\?$/, "") || "./");
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
 function lerChaves() {
   const sandboxGuardado = localStorage.getItem(KEYS.sandbox);
   return {
-    gemini: localStorage.getItem(KEYS.gemini) || "",
+    gemini: (localStorage.getItem(KEYS.gemini) || chavePredefinida() || "").trim(),
     photoroom: localStorage.getItem(KEYS.photoroom) || "",
     sandbox: sandboxGuardado === null ? false : sandboxGuardado !== "0",
   };
 }
 
 function gravarChaves({ gemini, photoroom, sandbox }) {
-  localStorage.setItem(KEYS.gemini, gemini.trim());
-  localStorage.setItem(KEYS.photoroom, photoroom.trim());
+  const chave = String(gemini || "").trim();
+  localStorage.setItem(KEYS.gemini, chave);
+  localStorage.setItem(KEYS.photoroom, String(photoroom || "").trim());
   localStorage.setItem(KEYS.sandbox, sandbox ? "1" : "0");
+  gravarChaveIdb(chave);
+}
+
+async function chaveDeIdb() {
+  try {
+    const row = await idbGet("meta", "gemini");
+    return String(row?.valor || "").trim();
+  } catch (e) {
+    return "";
+  }
+}
+
+async function gravarChaveIdb(valor) {
+  try {
+    await idbPut("meta", { id: "gemini", valor: String(valor || "").trim() });
+  } catch (e) {}
+}
+
+async function garantirChaveGuardada() {
+  let gemini = (localStorage.getItem(KEYS.gemini) || "").trim();
+  if (!gemini) gemini = await chaveDeIdb();
+  if (!gemini) gemini = chavePredefinida();
+  if (gemini) {
+    localStorage.setItem(KEYS.gemini, gemini);
+    await gravarChaveIdb(gemini);
+  }
+  return gemini;
 }
 
 function urlFicheiro(rel) {
@@ -314,6 +362,7 @@ function abrirDB() {
       const db = req.result;
       if (!db.objectStoreNames.contains("fila")) db.createObjectStore("fila", { keyPath: "id" });
       if (!db.objectStoreNames.contains("fichas")) db.createObjectStore("fichas", { keyPath: "id" });
+      if (!db.objectStoreNames.contains("meta")) db.createObjectStore("meta", { keyPath: "id" });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -1021,6 +1070,26 @@ document.getElementById("abrir-chaves").addEventListener("click", () => {
   preencherChaves();
   dialogoChaves.showModal();
 });
+document.getElementById("ligar-telemovel")?.addEventListener("click", async () => {
+  try {
+    let chave = lerChaves().gemini;
+    if (!chave && modo === "servidor") {
+      const res = await fetch("api/chave-local", { cache: "no-store" });
+      const corpo = await res.json().catch(() => ({}));
+      chave = String(corpo.gemini || "").trim();
+      if (chave) gravarChaves({ gemini: chave, photoroom: "", sandbox: false });
+    }
+    if (!chave) {
+      estadoTexto.textContent = "Não há chave Gemini para enviar. Grava-a em Chaves no computador.";
+      return;
+    }
+    const url = `${PAGINA_TELEMOVEL}#g=${encodeURIComponent(chave)}`;
+    await navigator.clipboard.writeText(url);
+    estadoTexto.textContent = "Ligação copiada. Abre-a uma vez no telemóvel: a chave fica gravada.";
+  } catch (e) {
+    estadoTexto.textContent = String(e.message || e);
+  }
+});
 document.getElementById("fechar-chaves").addEventListener("click", () => dialogoChaves.close());
 formChaves.addEventListener("submit", (e) => {
   e.preventDefault();
@@ -1307,6 +1376,8 @@ formCorrigir.addEventListener("submit", async (e) => {
 
 async function arranque() {
   modo = await detetarModo();
+  importarChaveDaLigacao();
+  await garantirChaveGuardada();
   const radio = document.querySelector(`input[name=modo-defeitos][value="${lerModoDefeitos()}"]`);
   if (radio) radio.checked = true;
   const tamGuardado = localStorage.getItem(KEYS.tamanho) || "";
@@ -1317,10 +1388,8 @@ async function arranque() {
   if (modo === "telemovel") {
     document.getElementById("ajuda-entrada").textContent =
       "Novo anúncio: tamanho, depois foto. Só a primeira vai para o fundo. Copiar para a Vinted no Chrome do computador com o bot.";
-    const c = lerChaves();
-    if (!c.gemini) {
-      preencherChaves();
-      dialogoChaves.showModal();
+    if (!lerChaves().gemini) {
+      estadoTexto.textContent = "Falta a chave Gemini. No computador, carrega em Enviar chave ao telemóvel e abre a ligação aqui uma vez.";
     }
     if (location.protocol === "https:" && "serviceWorker" in navigator) {
       navigator.serviceWorker.register("sw.js").catch(() => {});

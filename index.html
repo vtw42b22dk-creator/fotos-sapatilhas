@@ -2,7 +2,7 @@
 <html lang="pt">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#0b0b0c">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -61,6 +61,7 @@
         <div class="linha-botoes">
           <button type="button" class="btn principal" id="processar" hidden>Processar fotos novas</button>
           <button type="button" class="btn ghost" id="abrir-chaves">Chaves</button>
+          <button type="button" class="btn ghost" id="ligar-telemovel">Enviar chave ao telemóvel</button>
         </div>
         <p class="estado" id="estado-texto">Clica em Novo anúncio, mete o tamanho e a foto.</p>
         <div class="barra" hidden id="barra"><span id="barra-fill"></span></div>
@@ -96,7 +97,7 @@
   <dialog class="dialogo" id="dialogo-chaves">
     <form method="dialog" id="form-chaves">
       <h2>Chave Gemini</h2>
-      <p class="meta">Fica só neste telemóvel/computador. Não vai para o GitHub.</p>
+      <p class="meta">A chave fica gravada neste telemóvel. Só precisas de a meter se a quiseres trocar.</p>
       <label>Gemini
         <input class="texto" id="chave-gemini" autocomplete="off" spellcheck="false">
       </label>

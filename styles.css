@@ -9,21 +9,36 @@
   --amarelo: #ffcc00;
   --painel: rgba(20, 20, 22, 0.92);
   --sombra: 0 14px 40px rgba(0, 0, 0, 0.45);
+  color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
 
-html, body {
+html {
   margin: 0;
-  min-height: 100vh;
   background: #0b0b0c;
   color: var(--texto);
+  touch-action: manipulation;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  overflow-x: hidden;
+}
+
+html, body {
+  min-height: 100dvh;
 }
 
 body {
-  font: 15px/1.45 Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
+  margin: 0;
+  overflow-x: hidden;
+  font: 16px/1.45 Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
-  padding-bottom: env(safe-area-inset-bottom);
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: calc(16px + env(safe-area-inset-bottom));
+}
+
+button, a, label, input, textarea, select {
+  touch-action: manipulation;
 }
 
 .fundo {
@@ -50,8 +65,10 @@ body {
 .topo, main {
   position: relative;
   z-index: 1;
-  width: min(1100px, calc(100% - 32px));
+  width: min(1100px, 100%);
   margin: 0 auto;
+  padding-left: max(16px, env(safe-area-inset-left));
+  padding-right: max(16px, env(safe-area-inset-right));
 }
 
 .topo {
@@ -220,11 +237,18 @@ h1 {
   white-space: nowrap;
   transition: transform 0.15s ease, background 0.2s ease, box-shadow 0.2s ease, color 0.2s ease;
 }
-.btn:hover {
-  background: linear-gradient(135deg, #ff8c00, #ff4500);
-  color: #140a00;
-  box-shadow: 0 8px 24px rgba(255, 120, 0, 0.35);
-  transform: translateY(-1px);
+@media (hover: hover) and (pointer: fine) {
+  .btn:hover {
+    background: linear-gradient(135deg, #ff8c00, #ff4500);
+    color: #140a00;
+    box-shadow: 0 8px 24px rgba(255, 120, 0, 0.35);
+    transform: translateY(-1px);
+  }
+  .btn.ghost:hover {
+    background: rgba(255, 255, 255, 0.06);
+    color: #fff;
+    box-shadow: none;
+  }
 }
 .btn:active { transform: scale(0.97); }
 .btn:disabled { opacity: 0.55; cursor: wait; transform: none; box-shadow: none; }
@@ -233,16 +257,10 @@ h1 {
   color: #140a00;
   border-color: transparent;
 }
-.btn.principal:hover { color: #140a00; }
 .btn.ghost {
   background: transparent;
   border-color: #34343a;
   color: #d6d6db;
-}
-.btn.ghost:hover {
-  background: rgba(255, 255, 255, 0.06);
-  color: #fff;
-  box-shadow: none;
 }
 .btn.pequeno { height: 30px; padding: 0 11px; font-size: 12px; border-radius: 10px; }
 
@@ -356,11 +374,15 @@ h1 {
   width: 100%;
   border: 1px solid rgba(255, 140, 0, 0.25);
   border-radius: 12px;
-  padding: 10px 12px;
-  font: inherit;
+  padding: 12px 14px;
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 1.4;
   background: rgba(255, 255, 255, 0.04);
   color: var(--texto);
   outline: none;
+  -webkit-appearance: none;
+  appearance: none;
 }
 .texto:focus { border-color: rgba(255, 140, 0, 0.55); box-shadow: 0 0 0 3px rgba(255, 140, 0, 0.12); }
 .texto::placeholder { color: #6f6f76; }
@@ -413,7 +435,50 @@ h1 {
 
 @media (max-width: 800px) {
   .zona-entrada, .cartao, .fila-numeros { grid-template-columns: 1fr; }
-  .topo { flex-direction: column; align-items: flex-start; }
-  .selos { justify-content: flex-start; }
-  h1 { font-size: 26px; }
+  .topo {
+    flex-direction: column;
+    align-items: flex-start;
+    padding-top: 12px;
+    gap: 10px;
+  }
+  .marca { gap: 10px; }
+  .logo {
+    width: 52px;
+    height: 52px;
+    flex-basis: 52px;
+    border-radius: 16px;
+  }
+  .logo img { width: 46px; height: 46px; }
+  h1 { font-size: 22px; }
+  .sub { font-size: 12px; }
+  .selos { justify-content: flex-start; width: 100%; gap: 6px; }
+  .selo { height: 32px; padding: 0 10px; font-size: 11px; }
+  .drop, .acoes { padding: 18px 14px; border-radius: 18px; }
+  .tamanho-label { max-width: none; }
+  .tamanho-label .texto { font-size: 22px; min-height: 52px; }
+  .linha-botoes.centro { flex-direction: column; }
+  .linha-botoes.centro .btn,
+  .acoes .linha-botoes .btn {
+    width: 100%;
+    height: 48px;
+    font-size: 16px;
+  }
+  .btn { min-height: 44px; }
+  .btn.pequeno { min-height: 40px; height: auto; white-space: normal; }
+  .numero { padding: 12px; }
+  .numero b { font-size: 28px; }
+  .fila-numeros { gap: 8px; }
+  .abas { width: 100%; }
+  .aba { flex: 1; text-align: center; min-height: 44px; }
+  .cartao { padding: 12px; }
+  .cartao img { max-height: 58vh; }
+  .cartao h2 { font-size: 17px; overflow-wrap: anywhere; }
+  .lista { padding-bottom: 56px; }
+  .dialogo {
+    width: calc(100% - 24px);
+    max-height: calc(100dvh - 24px);
+    overflow: auto;
+    border-radius: 20px;
+    padding: 18px;
+  }
 }
