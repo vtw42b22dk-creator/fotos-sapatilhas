@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@600;700;800;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=18">
+  <link rel="stylesheet" href="styles.css?v=19">
 </head>
 <body>
   <div class="fundo" aria-hidden="true"><i></i><i></i><i></i></div>
@@ -24,7 +24,7 @@
       <div>
         <h1>Martim Bot Pro</h1>
         <p class="slogan"><span class="ponto-vivo"></span><span id="olho">Fotos das sapatilhas</span></p>
-        <p class="sub">Novo anúncio → fotos → tamanho. A primeira ganha o fundo; as outras vão para a Vinted.</p>
+        <p class="sub">Novo anúncio → fotos → escolhes o fundo → tamanho. As outras vão extra para a Vinted.</p>
       </div>
     </div>
     <div class="selos" id="selos"></div>
@@ -34,7 +34,7 @@
     <section class="zona-entrada" id="zona">
       <div class="drop" id="drop">
         <p class="drop-titulo">Novo anúncio</p>
-        <p id="ajuda-entrada">Clica em Novo anúncio, mete as fotos e o tamanho. A primeira é a principal (fundo); as outras vão extra para a Vinted.</p>
+        <p id="ajuda-entrada">Clica em Novo anúncio, mete as fotos e escolhe qual vai para o fundo. As outras ficam extra para a Vinted.</p>
         <label class="tamanho-label">Tamanho
           <input class="texto" id="tamanho-anuncio" inputmode="numeric" placeholder="Ex: 42" autocomplete="off">
         </label>
@@ -79,7 +79,7 @@
 
   <dialog class="dialogo" id="dialogo-fotos">
     <h2>Fotos do anúncio</h2>
-    <p class="meta">A primeira foto é a principal — vai para o fundo. As outras ficam extra e o bot cola-as todas na Vinted, com o título e a descrição.</p>
+    <p class="meta">Podes meter várias. A seguir escolhes qual a IA usa no fundo; as outras vão extra para a Vinted.</p>
     <div class="menu-coluna">
       <label class="btn principal btn-ficheiro">Tirar fotos
         <input class="pick" type="file" accept="image/*" capture="environment" data-pick="novo" data-camara="1">
@@ -105,6 +105,16 @@
         <input class="pick" type="file" accept="image/*" data-pick="principal">
       </label>
       <button type="button" class="btn principal" id="mais-tratar">Tratar anúncio</button>
+    </div>
+  </dialog>
+
+  <dialog class="dialogo dialogo-largo" id="dialogo-escolher">
+    <h2>Qual vai para o fundo?</h2>
+    <p class="meta">Clica na foto que a IA deve usar no fundo. As outras ficam extra para colar na Vinted.</p>
+    <div class="grelha-escolher" id="grelha-escolher"></div>
+    <div class="menu-coluna">
+      <button type="button" class="btn principal" id="escolher-tratar">Usar esta no fundo</button>
+      <button type="button" class="btn ghost" id="fechar-escolher">Fechar</button>
     </div>
   </dialog>
 
@@ -136,6 +146,6 @@
     </form>
   </dialog>
 
-  <script src="app.js?v=18" charset="utf-8"></script>
+  <script src="app.js?v=19" charset="utf-8"></script>
 </body>
 </html>

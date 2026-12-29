@@ -473,6 +473,47 @@ h1 {
   border: 0;
 }
 
+.dialogo-largo { width: min(720px, calc(100% - 24px)); }
+.grelha-escolher {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 10px;
+  margin: 14px 0 4px;
+  max-height: 52vh;
+  overflow: auto;
+}
+.escolha {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border: 2px solid #34343a;
+  border-radius: 14px;
+  background: #141416;
+  color: #cfcfd4;
+  overflow: hidden;
+  cursor: pointer;
+  font: inherit;
+}
+.escolha.ativa {
+  border-color: #ff8c00;
+  box-shadow: 0 0 0 2px rgba(255, 140, 0, 0.35);
+}
+.escolha img {
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  object-fit: cover;
+  display: block;
+  background: #1d1d21;
+}
+.escolha span {
+  display: block;
+  padding: 7px 6px;
+  font-size: 12px;
+  font-weight: 800;
+  text-align: center;
+}
+.escolha.ativa span { color: #ff8c00; }
+
 .extras {
   display: flex;
   gap: 8px;

@@ -256,6 +256,7 @@ const dialogoCorrigir = document.getElementById("dialogo-corrigir");
 const formCorrigir = document.getElementById("form-corrigir");
 const dialogoFotos = document.getElementById("dialogo-fotos");
 const dialogoMais = document.getElementById("dialogo-mais");
+const dialogoEscolher = document.getElementById("dialogo-escolher");
 
 let aba = "prontas";
 let ultimo = null;
@@ -268,6 +269,8 @@ let rascunhoFotos = [];
 let aAdicionarExtra = false;
 let aRepetirPrincipal = false;
 let pickModo = "novo";
+let principalIndex = 0;
+const urlsEscolha = [];
 const urlsBlob = new Map();
 
 function esc(v) {
@@ -1210,7 +1213,7 @@ async function enviarFicheiros(ficheiros) {
   gravarTamanho(lerTamanho());
   aEnviar = true;
   processar.disabled = true;
-  const extra = listaF.length > 1 ? ` A primeira vai para o fundo (${listaF.length - 1} extra).` : "";
+  const extra = listaF.length > 1 ? ` A escolhida vai para o fundo (${listaF.length - 1} extra).` : "";
   try {
     const lista = [];
     for (let i = 0; i < listaF.length; i += 1) {
@@ -1239,7 +1242,7 @@ async function enviarFicheiros(ficheiros) {
       }
       estadoTexto.textContent = `A começar o tratamento da principal...${extra}`;
       await postJson("api/processar", {});
-      estadoTexto.textContent = `A tratar a primeira foto.${extra}`;
+      estadoTexto.textContent = `A tratar a foto do fundo.${extra}`;
     } else {
       estadoTexto.textContent = `A tratar a foto principal...${extra}`;
       await processarFotosAgora(lista);
@@ -1261,6 +1264,46 @@ function preencherChaves() {
 function fecharDialogosFotos() {
   dialogoFotos?.close();
   dialogoMais?.close();
+  dialogoEscolher?.close();
+}
+
+function limparUrlsEscolha() {
+  urlsEscolha.forEach((u) => URL.revokeObjectURL(u));
+  urlsEscolha.length = 0;
+}
+
+function listaComPrincipal() {
+  const lista = rascunhoFotos.slice();
+  if (lista.length < 2) return lista;
+  const i = Math.max(0, Math.min(principalIndex, lista.length - 1));
+  return [lista[i], ...lista.filter((_, k) => k !== i)];
+}
+
+function pintarEscolha() {
+  const grelha = document.getElementById("grelha-escolher");
+  if (!grelha) return;
+  limparUrlsEscolha();
+  grelha.innerHTML = rascunhoFotos.map((f, i) => {
+    const url = URL.createObjectURL(f);
+    urlsEscolha.push(url);
+    const ativa = i === principalIndex;
+    return `<button type="button" class="escolha${ativa ? " ativa" : ""}" data-i="${i}">
+      <img src="${url}" alt="Foto ${i + 1}">
+      <span>${ativa ? "Fundo" : "Extra"}</span>
+    </button>`;
+  }).join("");
+}
+
+function abrirEscolherPrincipal() {
+  if (rascunhoFotos.length <= 1) {
+    enviarRascunho();
+    return;
+  }
+  dialogoFotos?.close();
+  dialogoMais?.close();
+  principalIndex = Math.max(0, Math.min(principalIndex, rascunhoFotos.length - 1));
+  pintarEscolha();
+  dialogoEscolher?.showModal();
 }
 
 function copiarFicheiro(f) {
@@ -1319,11 +1362,15 @@ function receberFotos(ficheiros, origem) {
     rascunhoFotos = lista;
   }
   aRepetirPrincipal = false;
+  principalIndex = 0;
   pintarRascunho();
   const n = rascunhoFotos.length;
-  estadoTexto.textContent = n > 1
-    ? `Tenho ${n} fotos. A primeira é a principal.`
-    : "Tenho a foto principal.";
+  if (n > 1) {
+    estadoTexto.textContent = `Tenho ${n} fotos. Escolhe qual vai para o fundo.`;
+    abrirEscolherPrincipal();
+    return;
+  }
+  estadoTexto.textContent = "Tenho a foto principal.";
   if (lerTamanho()) {
     enviarRascunho();
     return;
@@ -1371,9 +1418,11 @@ async function enviarRascunho() {
     document.getElementById("tamanho-anuncio")?.focus();
     return;
   }
-  const lista = rascunhoFotos.slice();
+  const lista = listaComPrincipal();
   rascunhoFotos = [];
+  principalIndex = 0;
   aAdicionarExtra = false;
+  limparUrlsEscolha();
   fecharDialogosFotos();
   pintarRascunho();
   await enviarFicheiros(lista);
@@ -1394,16 +1443,32 @@ document.querySelectorAll("input.pick").forEach((el) => {
 });
 document.getElementById("fechar-fotos")?.addEventListener("click", () => {
   dialogoFotos?.close();
-  if (rascunhoFotos.length) {
-    if (lerTamanho()) enviarRascunho();
-    else {
-      pintarRascunho();
-      estadoTexto.textContent = "Fotos prontas. Indica o tamanho e clica em Tratar anúncio.";
-    }
+  if (rascunhoFotos.length > 1) abrirEscolherPrincipal();
+  else if (rascunhoFotos.length && lerTamanho()) enviarRascunho();
+  else if (rascunhoFotos.length) {
+    pintarRascunho();
+    estadoTexto.textContent = "Fotos prontas. Indica o tamanho e clica em Tratar anúncio.";
   }
 });
-document.getElementById("mais-tratar")?.addEventListener("click", () => enviarRascunho());
-document.getElementById("tratar-rascunho")?.addEventListener("click", () => enviarRascunho());
+document.getElementById("mais-tratar")?.addEventListener("click", () => {
+  if (rascunhoFotos.length > 1) abrirEscolherPrincipal();
+  else enviarRascunho();
+});
+document.getElementById("tratar-rascunho")?.addEventListener("click", () => {
+  if (rascunhoFotos.length > 1) abrirEscolherPrincipal();
+  else enviarRascunho();
+});
+document.getElementById("grelha-escolher")?.addEventListener("click", (e) => {
+  const botao = e.target.closest("[data-i]");
+  if (!botao) return;
+  principalIndex = Number(botao.dataset.i) || 0;
+  pintarEscolha();
+});
+document.getElementById("escolher-tratar")?.addEventListener("click", () => enviarRascunho());
+document.getElementById("fechar-escolher")?.addEventListener("click", () => {
+  dialogoEscolher?.close();
+  pintarRascunho();
+});
 
 ["dragenter", "dragover"].forEach((ev) => {
   drop.addEventListener(ev, (e) => {
@@ -1463,14 +1528,17 @@ document.getElementById("novo-anuncio").addEventListener("click", () => {
 });
 document.getElementById("tamanho-anuncio")?.addEventListener("change", () => {
   gravarTamanho(lerTamanho());
-  if (rascunhoFotos.length && lerTamanho()) enviarRascunho();
+  if (!rascunhoFotos.length || !lerTamanho()) return;
+  if (rascunhoFotos.length > 1) abrirEscolherPrincipal();
+  else enviarRascunho();
 });
 document.getElementById("tamanho-anuncio")?.addEventListener("blur", () => gravarTamanho(lerTamanho()));
 document.getElementById("tamanho-anuncio")?.addEventListener("keydown", (e) => {
   if (e.key !== "Enter") return;
   e.preventDefault();
   gravarTamanho(lerTamanho());
-  if (rascunhoFotos.length) enviarRascunho();
+  if (rascunhoFotos.length > 1) abrirEscolherPrincipal();
+  else if (rascunhoFotos.length) enviarRascunho();
   else abrirMenuFotos();
 });
 
@@ -1772,7 +1840,7 @@ async function arranque() {
   await pingBotVinted();
   if (modo === "telemovel") {
     document.getElementById("ajuda-entrada").textContent =
-      "Novo anúncio → fotos → tamanho. A primeira vai para o fundo. Copiar para a Vinted no Chrome do PC cola a editada, as extras, o título e a descrição.";
+      "Novo anúncio → fotos → escolhes o fundo → tamanho. Copiar para a Vinted no Chrome do PC cola a editada, as extras, o título e a descrição.";
     if (!lerChaves().gemini) {
       estadoTexto.textContent = "Falta a chave Gemini. No computador, carrega em Enviar chave ao telemóvel e abre a ligação aqui uma vez.";
     }
