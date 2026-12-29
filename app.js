@@ -240,8 +240,6 @@ const ESQUEMA_GEMINI = {
 };
 
 const drop = document.getElementById("drop");
-const input = document.getElementById("ficheiro");
-const camara = document.getElementById("camara");
 const processar = document.getElementById("processar");
 const estadoTexto = document.getElementById("estado-texto");
 const barra = document.getElementById("barra");
@@ -269,6 +267,7 @@ let corrigirId = "";
 let rascunhoFotos = [];
 let aAdicionarExtra = false;
 let aRepetirPrincipal = false;
+let pickModo = "novo";
 const urlsBlob = new Map();
 
 function esc(v) {
@@ -908,6 +907,7 @@ function pintar(data) {
   log.innerHTML = (estado.mensagens || []).slice().reverse().slice(0, 8)
     .map((m) => `<li>${esc(m.texto)}</li>`).join("");
   pintarLista(data);
+  pintarRascunho();
 }
 
 function defeitosHtml(analise) {
@@ -1052,8 +1052,18 @@ async function postJson(url, body, timeoutMs = 45000) {
 
 async function enviarFicheiros(ficheiros) {
   const listaF = [...ficheiros].filter((f) => f && f.size);
-  if (!listaF.length) return;
-  if (!exigirTamanho()) return;
+  if (!listaF.length) {
+    estadoTexto.textContent = "Não recebi nenhuma foto. Tenta outra vez.";
+    return;
+  }
+  if (!lerTamanho()) {
+    rascunhoFotos = listaF;
+    pintarRascunho();
+    estadoTexto.textContent = "Fotos prontas. Indica o tamanho e clica em Tratar anúncio.";
+    document.getElementById("tamanho-anuncio")?.focus();
+    return;
+  }
+  gravarTamanho(lerTamanho());
   aEnviar = true;
   processar.disabled = true;
   const extra = listaF.length > 1 ? ` A primeira vai para o fundo (${listaF.length - 1} extra).` : "";
@@ -1093,8 +1103,10 @@ async function enviarFicheiros(ficheiros) {
     }
   } catch (e) {
     estadoTexto.textContent = String(e.message || e);
+    if (!rascunhoFotos.length) rascunhoFotos = listaF;
   }
   aEnviar = false;
+  pintarRascunho();
   await atualizar();
 }
 
@@ -1116,39 +1128,12 @@ function copiarFicheiro(f) {
   }
 }
 
-function pedirFotos({ camera = false } = {}) {
-  return new Promise((resolve) => {
-    const el = document.createElement("input");
-    el.type = "file";
-    el.accept = "image/*";
-    if (!camera) el.multiple = true;
-    else el.setAttribute("capture", "environment");
-    el.className = "sr-file";
-    el.value = "";
-    document.body.appendChild(el);
-    let feito = false;
-    const ios = /iP(hone|ad|od)/.test(navigator.userAgent)
-      || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-    const acabar = (files) => {
-      if (feito) return;
-      feito = true;
-      clearTimeout(limite);
-      window.removeEventListener("focus", aoFoco);
-      setTimeout(() => el.remove(), 0);
-      resolve((files || []).filter((f) => f && f.size));
-    };
-    const aoFoco = () => {
-      if (!ios) return;
-      setTimeout(() => {
-        if (!feito) acabar([...(el.files || [])]);
-      }, 1200);
-    };
-    el.addEventListener("change", () => acabar([...(el.files || [])]));
-    el.addEventListener("cancel", () => acabar([]));
-    if (ios) window.addEventListener("focus", aoFoco);
-    const limite = setTimeout(() => acabar([...(el.files || [])]), 5 * 60 * 1000);
-    el.click();
-  });
+function pintarRascunho() {
+  const btn = document.getElementById("tratar-rascunho");
+  if (!btn) return;
+  const n = rascunhoFotos.length;
+  btn.hidden = !n || aEnviar;
+  if (n) btn.textContent = n > 1 ? `Tratar anúncio (${n} fotos)` : "Tratar anúncio";
 }
 
 function textoMaisFotos() {
@@ -1157,15 +1142,16 @@ function textoMaisFotos() {
   const el = document.getElementById("mais-texto");
   if (!el) return;
   if (n <= 1) {
-    el.textContent = "A principal já está (vai para o fundo). Podes repetir a principal, acrescentar extras, ou tratar já o anúncio.";
+    el.textContent = "A principal já está. Podes meter extras ou tratar já o anúncio.";
   } else {
-    el.textContent = `Principal + ${extras} extra(s) para a Vinted. Podes repetir a principal, meter mais extras, ou tratar já.`;
+    el.textContent = `Principal + ${extras} extra(s). Podes meter mais, ou tratar já.`;
   }
 }
 
 function abrirMenuFotos() {
-  if (!exigirTamanho()) return;
   aAdicionarExtra = false;
+  aRepetirPrincipal = false;
+  pickModo = "novo";
   dialogoFotos?.showModal();
 }
 
@@ -1177,26 +1163,31 @@ function abrirMaisFotos() {
 function receberFotos(ficheiros, origem) {
   const lista = [...(ficheiros || [])].filter((f) => f && f.size).map(copiarFicheiro);
   if (!lista.length) {
+    estadoTexto.textContent = "Não recebi nenhuma foto. Tenta outra vez.";
     if (rascunhoFotos.length) abrirMaisFotos();
     return;
   }
   if (origem === "principal") {
     rascunhoFotos = [lista[0], ...rascunhoFotos.slice(1)];
-    abrirMaisFotos();
-    return;
-  }
-  if (aAdicionarExtra || rascunhoFotos.length) {
+  } else if (origem === "extra" || aAdicionarExtra) {
     rascunhoFotos.push(...lista);
     aAdicionarExtra = false;
-    abrirMaisFotos();
-    return;
+  } else {
+    rascunhoFotos = lista;
   }
-  rascunhoFotos = lista;
-  if (origem === "galeria" && lista.length > 1) {
+  aRepetirPrincipal = false;
+  pintarRascunho();
+  const n = rascunhoFotos.length;
+  estadoTexto.textContent = n > 1
+    ? `Tenho ${n} fotos. A primeira é a principal.`
+    : "Tenho a foto principal.";
+  if (lerTamanho()) {
     enviarRascunho();
     return;
   }
-  abrirMaisFotos();
+  fecharDialogosFotos();
+  estadoTexto.textContent += " Indica o tamanho e clica em Tratar anúncio.";
+  document.getElementById("tamanho-anuncio")?.focus();
 }
 
 async function repetirFicha(id) {
@@ -1227,49 +1218,49 @@ async function repetirFicha(id) {
 }
 
 async function enviarRascunho() {
+  if (!rascunhoFotos.length) {
+    estadoTexto.textContent = "Ainda não há fotos. Clica em Novo anúncio.";
+    return;
+  }
+  if (!lerTamanho()) {
+    pintarRascunho();
+    estadoTexto.textContent = "Indica o tamanho para eu tratar as fotos.";
+    document.getElementById("tamanho-anuncio")?.focus();
+    return;
+  }
   const lista = rascunhoFotos.slice();
   rascunhoFotos = [];
   aAdicionarExtra = false;
   fecharDialogosFotos();
-  if (!lista.length) return;
+  pintarRascunho();
   await enviarFicheiros(lista);
 }
 
-async function escolherDoMenu(camera, extra) {
-  const substitui = aRepetirPrincipal;
-  aRepetirPrincipal = false;
-  aAdicionarExtra = Boolean(extra) && !substitui;
-  const pedido = pedirFotos({ camera });
-  fecharDialogosFotos();
-  const files = await pedido;
-  receberFotos(files, substitui ? "principal" : (extra ? "extra" : (camera ? "camara" : "galeria")));
+function aplicarPick(el) {
+  const files = [...(el.files || [])];
+  el.value = "";
+  pickModo = el.dataset.pick || "novo";
+  aAdicionarExtra = pickModo === "extra";
+  aRepetirPrincipal = pickModo === "principal";
+  const origem = pickModo === "principal" ? "principal" : (pickModo === "extra" ? "extra" : (el.dataset.camara ? "camara" : "galeria"));
+  receberFotos(files, origem);
 }
 
-document.getElementById("menu-tirar")?.addEventListener("click", () => escolherDoMenu(true, false));
-document.getElementById("menu-submeter")?.addEventListener("click", () => escolherDoMenu(false, false));
-document.getElementById("fechar-fotos")?.addEventListener("click", () => {
-  aRepetirPrincipal = false;
-  dialogoFotos?.close();
-  if (rascunhoFotos.length) abrirMaisFotos();
+document.querySelectorAll("input.pick").forEach((el) => {
+  el.addEventListener("change", () => aplicarPick(el));
 });
-document.getElementById("mais-tirar")?.addEventListener("click", () => escolherDoMenu(true, true));
-document.getElementById("mais-galeria")?.addEventListener("click", () => escolherDoMenu(false, true));
-document.getElementById("mais-repetir")?.addEventListener("click", () => {
-  dialogoMais?.close();
-  aRepetirPrincipal = true;
-  dialogoFotos?.showModal();
+document.getElementById("fechar-fotos")?.addEventListener("click", () => {
+  dialogoFotos?.close();
+  if (rascunhoFotos.length) {
+    if (lerTamanho()) enviarRascunho();
+    else {
+      pintarRascunho();
+      estadoTexto.textContent = "Fotos prontas. Indica o tamanho e clica em Tratar anúncio.";
+    }
+  }
 });
 document.getElementById("mais-tratar")?.addEventListener("click", () => enviarRascunho());
-
-input?.addEventListener("change", () => {
-  const origem = aAdicionarExtra || rascunhoFotos.length ? "extra" : "galeria";
-  receberFotos(input.files, origem);
-  input.value = "";
-});
-camara?.addEventListener("change", () => {
-  receberFotos(camara.files, "camara");
-  camara.value = "";
-});
+document.getElementById("tratar-rascunho")?.addEventListener("click", () => enviarRascunho());
 
 ["dragenter", "dragover"].forEach((ev) => {
   drop.addEventListener(ev, (e) => {
@@ -1283,7 +1274,7 @@ camara?.addEventListener("change", () => {
     drop.classList.remove("por-cima");
   });
 });
-drop.addEventListener("drop", (e) => enviarFicheiros(e.dataTransfer.files));
+drop.addEventListener("drop", (e) => receberFotos(e.dataTransfer.files, "galeria"));
 
 document.getElementById("abrir-chaves").addEventListener("click", () => {
   preencherChaves();
@@ -1322,17 +1313,22 @@ formChaves.addEventListener("submit", (e) => {
 });
 
 document.getElementById("novo-anuncio").addEventListener("click", () => {
-  rascunhoFotos = [];
   aAdicionarExtra = false;
   aRepetirPrincipal = false;
+  pickModo = "novo";
   abrirMenuFotos();
 });
-document.getElementById("tamanho-anuncio")?.addEventListener("change", () => gravarTamanho(lerTamanho()));
+document.getElementById("tamanho-anuncio")?.addEventListener("change", () => {
+  gravarTamanho(lerTamanho());
+  if (rascunhoFotos.length && lerTamanho()) enviarRascunho();
+});
 document.getElementById("tamanho-anuncio")?.addEventListener("blur", () => gravarTamanho(lerTamanho()));
 document.getElementById("tamanho-anuncio")?.addEventListener("keydown", (e) => {
   if (e.key !== "Enter") return;
   e.preventDefault();
-  abrirMenuFotos();
+  gravarTamanho(lerTamanho());
+  if (rascunhoFotos.length) enviarRascunho();
+  else abrirMenuFotos();
 });
 
 processar.addEventListener("click", async () => {
@@ -1633,7 +1629,7 @@ async function arranque() {
   await pingBotVinted();
   if (modo === "telemovel") {
     document.getElementById("ajuda-entrada").textContent =
-      "Novo anúncio: tamanho, depois tira ou submete fotos. A primeira vai para o fundo. Copiar para a Vinted no Chrome do PC cola a editada, as extras, o título e a descrição.";
+      "Novo anúncio → fotos → tamanho. A primeira vai para o fundo. Copiar para a Vinted no Chrome do PC cola a editada, as extras, o título e a descrição.";
     if (!lerChaves().gemini) {
       estadoTexto.textContent = "Falta a chave Gemini. No computador, carrega em Enviar chave ao telemóvel e abre a ligação aqui uma vez.";
     }

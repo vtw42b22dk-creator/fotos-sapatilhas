@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@600;700;800;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=16">
+  <link rel="stylesheet" href="styles.css?v=17">
 </head>
 <body>
   <div class="fundo" aria-hidden="true"><i></i><i></i><i></i></div>
@@ -24,7 +24,7 @@
       <div>
         <h1>Martim Bot Pro</h1>
         <p class="slogan"><span class="ponto-vivo"></span><span id="olho">Fotos das sapatilhas</span></p>
-        <p class="sub">Novo anúncio → tamanho → fotos. A primeira ganha o fundo; as outras vão para a Vinted.</p>
+        <p class="sub">Novo anúncio → fotos → tamanho. A primeira ganha o fundo; as outras vão para a Vinted.</p>
       </div>
     </div>
     <div class="selos" id="selos"></div>
@@ -33,15 +33,14 @@
   <main>
     <section class="zona-entrada" id="zona">
       <div class="drop" id="drop">
-        <input id="ficheiro" class="sr-file" type="file" accept="image/*" multiple>
-        <input id="camara" class="sr-file" type="file" accept="image/*" capture="environment">
         <p class="drop-titulo">Novo anúncio</p>
-        <p id="ajuda-entrada">Indica o tamanho e clica em Novo anúncio. A primeira foto é a principal (fundo); as outras vão extra para a Vinted.</p>
+        <p id="ajuda-entrada">Clica em Novo anúncio, mete as fotos e o tamanho. A primeira é a principal (fundo); as outras vão extra para a Vinted.</p>
         <label class="tamanho-label">Tamanho
           <input class="texto" id="tamanho-anuncio" inputmode="numeric" placeholder="Ex: 42" autocomplete="off">
         </label>
         <div class="linha-botoes centro">
           <button type="button" class="btn principal" id="novo-anuncio">Novo anúncio</button>
+          <button type="button" class="btn principal" id="tratar-rascunho" hidden>Tratar anúncio</button>
         </div>
       </div>
       <div class="acoes">
@@ -82,8 +81,12 @@
     <h2>Fotos do anúncio</h2>
     <p class="meta">A primeira foto é a principal — vai para o fundo. As outras ficam extra e o bot cola-as todas na Vinted, com o título e a descrição.</p>
     <div class="menu-coluna">
-      <button type="button" class="btn principal" id="menu-tirar">Tirar fotos</button>
-      <button type="button" class="btn" id="menu-submeter">Submeter fotos</button>
+      <label class="btn principal btn-ficheiro">Tirar fotos
+        <input class="pick" type="file" accept="image/*" capture="environment" data-pick="novo" data-camara="1">
+      </label>
+      <label class="btn btn-ficheiro">Submeter fotos
+        <input class="pick" type="file" accept="image/*" multiple data-pick="novo">
+      </label>
       <button type="button" class="btn ghost" id="fechar-fotos">Fechar</button>
     </div>
   </dialog>
@@ -92,9 +95,15 @@
     <h2>Mais fotos?</h2>
     <p class="meta" id="mais-texto">A principal já está. Podes acrescentar extras para a Vinted, ou tratar já o anúncio.</p>
     <div class="menu-coluna">
-      <button type="button" class="btn" id="mais-tirar">Tirar extra</button>
-      <button type="button" class="btn" id="mais-galeria">Submeter extras</button>
-      <button type="button" class="btn" id="mais-repetir">Repetir a principal</button>
+      <label class="btn btn-ficheiro">Tirar extra
+        <input class="pick" type="file" accept="image/*" capture="environment" data-pick="extra" data-camara="1">
+      </label>
+      <label class="btn btn-ficheiro">Submeter extras
+        <input class="pick" type="file" accept="image/*" multiple data-pick="extra">
+      </label>
+      <label class="btn btn-ficheiro">Repetir a principal
+        <input class="pick" type="file" accept="image/*" data-pick="principal">
+      </label>
       <button type="button" class="btn principal" id="mais-tratar">Tratar anúncio</button>
     </div>
   </dialog>
@@ -127,6 +136,6 @@
     </form>
   </dialog>
 
-  <script src="app.js?v=16" charset="utf-8"></script>
+  <script src="app.js?v=17" charset="utf-8"></script>
 </body>
 </html>
