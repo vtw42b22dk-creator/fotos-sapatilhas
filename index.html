@@ -3,22 +3,29 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#d3542b">
+  <meta name="theme-color" content="#0b0b0c">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="apple-mobile-web-app-title" content="Fotos sapatilhas">
-  <title>Fotos das sapatilhas</title>
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Martim Bot">
+  <title>Martim Bot Pro · Fotos</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.png">
   <link rel="apple-touch-icon" href="icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@600;700;800;900&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <div class="fundo" aria-hidden="true"><i></i><i></i><i></i></div>
   <header class="topo">
-    <div>
-      <p class="olho" id="olho">Site das fotos</p>
-      <h1>Fotos das sapatilhas</h1>
-      <p class="sub">Novo anúncio → tamanho → foto. Só a primeira foto vai para o fundo do exemplo.</p>
+    <div class="marca">
+      <div class="logo"><img src="icon.png" alt="Vinted M.G."></div>
+      <div>
+        <h1>Martim Bot Pro</h1>
+        <p class="slogan"><span class="ponto-vivo"></span><span id="olho">Fotos das sapatilhas</span></p>
+        <p class="sub">Novo anúncio → tamanho → foto. Só a primeira foto vai para o fundo do exemplo.</p>
+      </div>
     </div>
     <div class="selos" id="selos"></div>
   </header>
@@ -53,7 +60,7 @@
         </fieldset>
         <div class="linha-botoes">
           <button type="button" class="btn principal" id="processar" hidden>Processar fotos novas</button>
-          <button type="button" class="btn" id="abrir-chaves">Chaves</button>
+          <button type="button" class="btn ghost" id="abrir-chaves">Chaves</button>
         </div>
         <p class="estado" id="estado-texto">Clica em Novo anúncio, mete o tamanho e a foto.</p>
         <div class="barra" hidden id="barra"><span id="barra-fill"></span></div>
@@ -81,7 +88,7 @@
       </label>
       <div class="linha-botoes">
         <button type="submit" class="btn principal" value="gerar">Gerar outra vez</button>
-        <button type="button" class="btn" id="fechar-corrigir">Fechar</button>
+        <button type="button" class="btn ghost" id="fechar-corrigir">Fechar</button>
       </div>
     </form>
   </dialog>
@@ -95,7 +102,7 @@
       </label>
       <div class="linha-botoes">
         <button type="submit" class="btn principal" value="guardar">Guardar</button>
-        <button type="button" class="btn" id="fechar-chaves">Fechar</button>
+        <button type="button" class="btn ghost" id="fechar-chaves">Fechar</button>
       </div>
     </form>
   </dialog>

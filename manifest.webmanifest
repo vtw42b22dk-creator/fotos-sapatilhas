@@ -1,12 +1,12 @@
 {
-  "name": "Fotos das sapatilhas",
-  "short_name": "Sapatilhas",
-  "description": "Analisa e trata fotos de sapatilhas para a Vinted.",
+  "name": "Martim Bot Pro · Fotos",
+  "short_name": "Martim Bot",
+  "description": "Fotos de sapatilhas para a Vinted, no visual do Martim Bot Pro.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#f4efe6",
-  "theme_color": "#d3542b",
+  "background_color": "#0b0b0c",
+  "theme_color": "#0b0b0c",
   "lang": "pt",
   "icons": [
     {

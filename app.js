@@ -801,13 +801,13 @@ function pintar(data) {
   ultimo = data;
   const estado = data.estado || {};
   const aCorrer = Boolean(estado.a_correr);
-  olho.textContent = modo === "servidor" ? "Site no computador" : "No telemóvel";
+  olho.textContent = modo === "servidor" ? "Fotos · no computador" : "Fotos das sapatilhas";
 
   const gastos = data.gastos || lerGastos();
   selos.innerHTML = [
-    data.tem_gemini ? `<span class="selo ok">Gemini ligado</span>` : `<span class="selo aviso">Falta Gemini</span>`,
-    data.fundo ? `<span class="selo ok">Cena do exemplo</span>` : `<span class="selo aviso">Falta fundo ou exemplo</span>`,
-    botVinted || data.bot_vinted ? `<span class="selo ok">Bot Vinted</span>` : `<span class="selo aviso">Bot Vinted ausente</span>`,
+    data.tem_gemini ? `<span class="selo ok"><span class="luz"></span>Gemini ligado</span>` : `<span class="selo aviso"><span class="luz"></span>Falta Gemini</span>`,
+    data.fundo ? `<span class="selo ok"><span class="luz"></span>Cena do exemplo</span>` : `<span class="selo aviso"><span class="luz"></span>Falta fundo ou exemplo</span>`,
+    botVinted || data.bot_vinted ? `<span class="selo ok"><span class="luz"></span>Bot Vinted</span>` : `<span class="selo aviso"><span class="luz"></span>Bot Vinted ausente</span>`,
     `<span class="selo gasto">Hoje ${esc(euro(gastos.hoje?.usd))} · total ${esc(euro(gastos.usd))}</span>`,
   ].join("");
   const radioModo = document.querySelector(`input[name=modo-defeitos][value="${lerModoDefeitos()}"]`);
