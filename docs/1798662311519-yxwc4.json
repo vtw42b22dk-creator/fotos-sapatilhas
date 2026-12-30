@@ -1,8 +1,13 @@
 {
- "atualizado": "2026-12-30T20:25:11.534Z",
+ "atualizado": "2026-12-30T20:25:18.627Z",
+ "confianca": 0.95,
+ "cor_en": "Grey Orange White",
+ "cor_pt": "cinzento e laranja",
  "criado": "2026-12-30T20:25:11.519Z",
  "custo": "",
- "estado": "rever",
+ "defeitos": [],
+ "estado": "pronta",
+ "estado_geral": "excelente estado, sem sinais de uso aparentes",
  "extras": [
   "817aa9224f6498ece40f9f83f684cd04c4817507",
   "8b2d9734deb843f7f630f8baf126c9bbad4e681b",
@@ -11,16 +16,19 @@
   "b0d11675d1d7b62498bccb1f5fa79ead42849663",
   "3c5e4d9461d12a19907c7f0e9e8cc8c9798ddc0e"
  ],
- "ia": {
-  "estado": "a_correr",
-  "dev": "u9jfqhxr",
-  "quando": "2026-12-30T20:25:11.534Z",
-  "analisar": true
- },
+ "foto": "2027f452ad4761a52c178dbe815558ce5bb2b1c9",
+ "ia": null,
+ "ia_usd": 0.0681867,
  "id": "1798662311519-yxwc4",
+ "leveza": "super",
+ "marca": "Nike",
+ "modelo_provavel": "Invincible Run",
  "modo": "copiar",
+ "motivos": [],
  "original": "3d1055ccd30c064504f7dead879c6dd68257d1aa",
  "preco": "",
+ "sola_pt": "branco",
  "tamanho": "42,5",
- "tipo": "anuncio"
+ "tipo": "anuncio",
+ "tipo_en": "Running Shoes"
 }
