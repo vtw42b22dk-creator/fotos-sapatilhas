@@ -2384,7 +2384,8 @@ lista.addEventListener("click", async (e) => {
     botao.textContent = "A preparar...";
     estadoTexto.textContent = "A preparar o anúncio para a Vinted...";
     try {
-      const ficha = [...(ultimo?.prontas || []), ...(ultimo?.revisao || [])].find((f) => f.id === cartaoEl.dataset.id);
+      let ficha = [...(ultimo?.prontas || []), ...(ultimo?.revisao || [])].find((f) => f.id === cartaoEl.dataset.id);
+      try { ficha = (await idbGet("fichas", cartaoEl.dataset.id)) || ficha; } catch (e) {}
       const img = cartaoEl.querySelector("img");
       let blob = ficha?.fotoBlob;
       if (!blob && img?.src) blob = await (await fetch(img.src)).blob();
@@ -2401,11 +2402,14 @@ lista.addEventListener("click", async (e) => {
         } catch (errExtra) {}
       }
       const resultado = await mandarParaVinted({
+        fichaId: cartaoEl.dataset.id || "",
         titulo,
         descricao,
         marca: a.marca || "",
-        tamanho,
-        cor: a.cor_en || a.cor || "",
+        tamanho: tamanhoParaVinted(tamanho),
+        cor: coresParaVinted(a),
+        categoria: categoriaParaVinted(tamanho),
+        estado: "Muito bom",
         foto: fotos[0],
         fotos,
       });
@@ -2524,6 +2528,54 @@ function eTelemovel() {
     || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 }
 
+function coresParaVinted(analise) {
+  const mapa = {
+    cinzento: "Cinzento", cinza: "Cinzento", grey: "Cinzento", gray: "Cinzento",
+    laranja: "Laranja", orange: "Laranja",
+    branco: "Branco", white: "Branco",
+    preto: "Preto", black: "Preto",
+    azul: "Azul", blue: "Azul", navy: "Azul",
+    bege: "Bege", beige: "Bege",
+    prateado: "Prateado", prata: "Prateado", silver: "Prateado",
+    castanho: "Castanho", brown: "Castanho",
+    verde: "Verde", green: "Verde",
+    vermelho: "Vermelho", red: "Vermelho",
+    rosa: "Rosa", pink: "Rosa",
+    roxo: "Roxo", purple: "Roxo",
+    amarelo: "Amarelo", yellow: "Amarelo",
+    dourado: "Dourado", gold: "Dourado",
+    creme: "Creme", cream: "Creme",
+    caqui: "Caqui", khaki: "Caqui",
+  };
+  const bruto = String(analise?.cor_pt || analise?.cor_en || analise?.cor || "");
+  const partes = bruto.split(/[,/]| e | and /i).map((s) => s.trim()).filter(Boolean);
+  const out = [];
+  for (const p of partes) {
+    const k = p.toLowerCase();
+    if (mapa[k]) out.push(mapa[k]);
+    else {
+      for (const w of k.split(/\s+/)) {
+        if (mapa[w]) out.push(mapa[w]);
+      }
+    }
+  }
+  return [...new Set(out)].join(", ");
+}
+
+function categoriaParaVinted(tamanho) {
+  const n = Number.parseFloat(String(tamanho || "").replace(",", "."));
+  if (Number.isFinite(n) && n <= 39) return "Mulher > Calçado > Sapatilhas";
+  if (Number.isFinite(n) && n >= 41) return "Homem > Calçado > Sapatilhas";
+  return "Calçado > Sapatilhas";
+}
+
+function tamanhoParaVinted(tamanho) {
+  const s = String(tamanho || "").trim();
+  if (!s || /n[aã]o vis/i.test(s)) return "";
+  const m = s.match(/(\d+[.,]?\d*)/);
+  return m ? m[1].replace(",", ".") : s;
+}
+
 async function descarregarJpegs(fotos) {
   for (let i = 0; i < fotos.length; i += 1) {
     const a = document.createElement("a");
@@ -2557,7 +2609,7 @@ async function esperarBotVinted() {
   return pingBotVinted();
 }
 
-async function mandarParaVinted({ titulo, descricao, marca, tamanho, cor, foto, fotos }) {
+async function mandarParaVinted({ fichaId, titulo, descricao, marca, tamanho, cor, categoria, estado, foto, fotos }) {
   const lista = fotos || (foto ? [foto] : []);
   if (eTelemovel()) {
     await navigator.clipboard.writeText(`${titulo}\n\n${descricao}`.trim()).catch(() => {});
@@ -2569,10 +2621,29 @@ async function mandarParaVinted({ titulo, descricao, marca, tamanho, cor, foto, 
   if (!ligado) {
     throw new Error("O bot da Vinted não está neste Chrome. Abre chrome://extensions, recarrega «Vinted Bot Pro - M.G.» e clica outra vez Copiar para a Vinted neste site.");
   }
-  estadoTexto.textContent = "A abrir a Vinted...";
+  if (!lista.length) throw new Error("Não havia fotos para colar na Vinted.");
+  const itemId = `sapatilha-${Date.now()}`;
+  for (let i = 0; i < lista.length; i += 1) {
+    estadoTexto.textContent = `A enviar a foto ${i + 1} de ${lista.length} ao bot...`;
+    await mensagemBot("FOTOS_SAPATILHAS_FOTO", {
+      itemId,
+      index: i,
+      total: lista.length,
+      foto: lista[i],
+    }, 25000);
+  }
+  estadoTexto.textContent = "A abrir o anúncio novo na Vinted...";
   try {
     await mensagemBot("FOTOS_SAPATILHAS_ANUNCIO", {
-      titulo, descricao, marca, tamanho, cor, foto: lista[0], fotos: lista,
+      itemId,
+      fichaId: fichaId || "",
+      titulo,
+      descricao,
+      marca,
+      tamanho,
+      cor,
+      categoria: categoria || categoriaParaVinted(tamanho),
+      estado: estado || "Muito bom",
     }, 60000);
     return "aberto";
   } catch (e) {
