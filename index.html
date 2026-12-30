@@ -15,7 +15,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@600;700;800;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=28">
+  <link rel="stylesheet" href="styles.css?v=29">
 </head>
 <body>
   <div class="fundo" aria-hidden="true"><i></i><i></i><i></i></div>
@@ -25,7 +25,7 @@
       <div>
         <h1>Martim Bot Pro</h1>
         <p class="slogan"><span class="ponto-vivo"></span><span id="olho">Fotos das sapatilhas</span></p>
-        <p class="sub">Telemóvel no site oficial + PC ligado = os mesmos anúncios nos dois.</p>
+        <p class="sub">Só o site do GitHub. Os mesmos anúncios no telemóvel e no PC.</p>
       </div>
     </div>
     <div class="selos" id="selos"></div>
@@ -35,7 +35,7 @@
     <section class="zona-entrada" id="zona">
       <div class="drop" id="drop">
         <p class="drop-titulo">Novo anúncio</p>
-        <p id="ajuda-entrada">Clica em Novo anúncio, tira a sequência de fotos (tipo 7) e escolhe qual vai para o fundo. No PC aparecem as mesmas para copiar para a Vinted.</p>
+        <p id="ajuda-entrada">Clica em Novo anúncio, tira a sequência de fotos (tipo 7) e escolhe qual vai para o fundo. No GitHub ficam iguais no telemóvel e no PC.</p>
         <label class="tamanho-label">Tamanho
           <input class="texto" id="tamanho-anuncio" inputmode="numeric" placeholder="Ex: 42" autocomplete="off">
         </label>
@@ -136,7 +136,7 @@
 
   <dialog class="dialogo" id="dialogo-ligar">
     <h2>Ver no computador</h2>
-    <p class="meta">Abre o QR no telemóvel. Os anúncios passam para o GitHub e ficam iguais aqui e no site oficial, em qualquer internet.</p>
+    <p class="meta">Abre esta ligação no telemóvel. É o site do GitHub — os anúncios ficam iguais nos dois.</p>
     <div class="caixa-ligar">
       <img id="qr-ligar" alt="QR para o telemóvel" width="220" height="220">
       <p class="url-ligar" id="url-ligar"></p>
@@ -154,10 +154,10 @@
       <label>Gemini
         <input class="texto" id="chave-gemini" autocomplete="off" spellcheck="false">
       </label>
-      <label>Token GitHub (opcional)
-        <input class="texto" id="chave-github" autocomplete="off" spellcheck="false">
+      <label>Token GitHub
+        <input class="texto" id="chave-github" autocomplete="off" spellcheck="false" placeholder="ghp_…">
       </label>
-      <p class="meta">Só para criar anúncios no telemóvel fora de casa. Permissões: Contents deste repositório.</p>
+      <p class="meta">Obrigatório para o telemóvel e o PC verem os mesmos anúncios. Cria em github.com/settings/tokens com a permissão public_repo, cola aqui, e no PC clica Enviar chave ao telemóvel.</p>
       <div class="linha-botoes">
         <button type="submit" class="btn principal" value="guardar">Guardar</button>
         <button type="button" class="btn ghost" id="fechar-chaves">Fechar</button>
@@ -165,6 +165,6 @@
     </form>
   </dialog>
 
-  <script src="app.js?v=28" charset="utf-8"></script>
+  <script src="app.js?v=29" charset="utf-8"></script>
 </body>
 </html>

@@ -1,21 +1,14 @@
 FOTOS DAS SAPATILHAS
 ====================
 
-Site oficial (qualquer internet):
+Usa só o site do GitHub, no telemóvel e no computador:
 https://vtw42b22dk-creator.github.io/fotos-sapatilhas/
 
-Os anúncios ficam no GitHub. O telemóvel e o computador mostram os mesmos.
+1. No PC abre esse site no Chrome
+2. Em Chaves cola a Gemini e um token GitHub (public_repo)
+   https://github.com/settings/tokens/new?scopes=public_repo&description=fotos-sapatilhas
+3. Clica Enviar chave ao telemóvel e abre o QR no telemóvel
+4. Trata o anúncio — fica no GitHub, igual nos dois
+5. No Chrome do PC, Copiar para a Vinted
 
-1. No PC deixa aberto http://127.0.0.1:8765
-2. Clica "Enviar chave ao telemóvel" e abre o QR no telemóvel
-3. Trata o anúncio — o PC grava-o no GitHub
-4. No PC, em Prontas, Copiar para a Vinted
-5. Fora de casa podes VER os anúncios no site oficial
-6. Para CRIAR anúncios fora de casa, cola um token GitHub em Chaves
-   (Contents neste repositório) e volta a enviar a chave ao telemóvel
-
-Copiar para a Vinted é sempre no Chrome do computador, com a extensão.
-
-Título e descrição seguem sempre este formato:
-  New Balance FuelCell Rebel v5 Running Shoes Beige Brown
-  Sapatilhas New Balance FuelCell Rebel v5 em bege e castanho com sola creme. Modelo muito leve, confortável e em excelente estado de conservação. Tamanho 42.
+Nos dois modos a IA alisa ondas e amarrutado. Só “Corrigir defeitos” tira riscos e manchas.

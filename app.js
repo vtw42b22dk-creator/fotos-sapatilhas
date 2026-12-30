@@ -851,27 +851,12 @@ async function fetchGitFicheiro(rel) {
   return null;
 }
 
-function podeFalarComPc() {
-  if (apiBase) return true;
-  if (/github\.io$/i.test(location.hostname)) return false;
-  return modo === "servidor";
+function siteGitHub() {
+  return /github\.io$/i.test(location.hostname);
 }
 
-async function descobrirPc() {
-  try {
-    const ir = await fetchGitFicheiro("anuncios/pc.json");
-    if (!ir) return "";
-    const j = await ir.json().catch(() => ({}));
-    const api = String(j.api || "").trim().replace(/\/$/, "");
-    if (!/^https:\/\//i.test(api)) return "";
-    const res = await fetchTempo(`${api}/api/estado`, { cache: "no-store" }, 8000);
-    if (!res.ok || !(await res.json())?.ok) return "";
-    gravarApiUrl(api);
-    apiBase = api;
-    return api;
-  } catch (e) {
-    return "";
-  }
+function podeFalarComPc() {
+  return false;
 }
 
 async function enviarAnuncioAoGit(ficha) {
@@ -982,7 +967,7 @@ async function puxarAnunciosGit() {
       try { await idbPut("fichas", ficha); mudou = true; } catch (e) {}
     }
     if (mudou && !aCorrerLocal && !aMandarVinted && !aEnviar) {
-      try { pintar(await lerEstado()); } catch (e) {}
+      try { pintar(await estadoTelemovel()); } catch (e) {}
     }
   } catch (e) {
     gitLigado = gitLigado || false;
@@ -1025,8 +1010,8 @@ async function enviarAnuncioAoPc(ficha) {
   return via;
 }
 
-async function enviarPendentesAoPc() {
-  if (modo !== "servidor" || aEnviarPc) return;
+async function enviarPendentesAoGit() {
+  if (!lerGitToken() || aEnviarPc) return;
   aEnviarPc = true;
   try {
     let fichas = [];
@@ -1034,14 +1019,13 @@ async function enviarPendentesAoPc() {
     if (!fichas.length) return;
     let ids = new Set();
     try {
-      const data = await fetchTempo(apiUrl("api/estado"), { cache: "no-store" }, 8000).then((r) => r.json());
-      ids = new Set([...(data.prontas || []), ...(data.revisao || [])].map((f) => String(f.id)));
-    } catch (e) {
-      return;
-    }
+      const ir = await fetchGitFicheiro("anuncios/indice.json");
+      const indice = ir ? await ir.json() : {};
+      ids = new Set((indice.anuncios || []).map((x) => String(x.id)));
+    } catch (e) {}
     for (const f of fichas) {
       if (!f?.id || ids.has(String(f.id)) || !f.fotoBlob) continue;
-      const via = await enviarAnuncioAoPc(f);
+      const via = await enviarAnuncioAoGit(f);
       if (via) ids.add(String(f.id));
     }
   } finally {
@@ -1271,7 +1255,7 @@ async function estadoTelemovel() {
     feitos: (ultimo?.estado || {}).feitos || 0,
     total: (ultimo?.estado || {}).total || 0,
     mensagens: (ultimo?.estado || {}).mensagens || [],
-    erro: (!c.gemini) ? "Falta a chave Gemini. No PC clica Enviar chave ao telemóvel." : "",
+    erro: (!c.gemini) ? "Falta a chave Gemini. Abre Chaves." : "",
   };
   try {
     const fila = await idbTodos("fila");
@@ -1505,20 +1489,22 @@ async function processarFotosAgora(lista) {
     pintar(data);
     barra.hidden = false;
     barraFill.style.width = "100%";
-    estadoTexto.textContent = "A enviar o anúncio para o computador...";
-    if (modo !== "servidor") modo = await detetarModo();
-    let via = await enviarAnuncioAoPc(ficha);
-    if (!via) {
-      modo = await detetarModo();
-      via = await enviarAnuncioAoPc(ficha);
-    }
-    if (via) {
-      estadoTexto.textContent = motivos.length
-        ? "Anúncio no telemóvel e no PC — ficou para reveres."
-        : "Anúncio no telemóvel e no PC. No computador clica Copiar para a Vinted.";
-      acrescentarMsgLocal("Anúncio igual no telemóvel e no PC.");
+    estadoTexto.textContent = "A gravar o anúncio no GitHub...";
+    if (!lerGitToken()) {
+      estadoTexto.textContent = "Anúncio neste telemóvel. Em Chaves cola o token GitHub para o PC ver o mesmo.";
+      dialogoChaves.showModal();
     } else {
-      estadoTexto.textContent = "Anúncio neste telemóvel. Deixa o site aberto no PC — envio sozinho quando ligar.";
+      const via = await enviarAnuncioAoGit(ficha);
+      if (via) {
+        gitLigado = true;
+        estadoTexto.textContent = motivos.length
+          ? "Anúncio no GitHub — ficou para reveres no telemóvel e no PC."
+          : "Anúncio no GitHub. No telemóvel e no PC aparece o mesmo. No PC clica Copiar para a Vinted.";
+        acrescentarMsgLocal("Anúncio igual no GitHub, no telemóvel e no PC.");
+      } else {
+        estadoTexto.textContent = "Não gravei no GitHub. Confirma o token em Chaves.";
+        dialogoChaves.showModal();
+      }
     }
   } finally {
     aCorrerLocal = false;
@@ -1536,21 +1522,11 @@ async function aprovarLocal(id) {
 
 async function detetarModo() {
   apiBase = "";
+  if (siteGitHub()) return "telemovel";
   try {
     const res = await fetchTempo("api/estado", { cache: "no-store" }, 2000);
     if (res.ok && (await res.json())?.ok) return "servidor";
   } catch (e) {}
-  const guardado = lerApiUrl();
-  if (/^https:\/\//i.test(guardado)) {
-    try {
-      const res = await fetchTempo(`${guardado}/api/estado`, { cache: "no-store" }, 8000);
-      if (res.ok && (await res.json())?.ok) {
-        apiBase = guardado;
-        return "servidor";
-      }
-    } catch (e) {}
-  }
-  if (await descobrirPc()) return "servidor";
   return "telemovel";
 }
 
@@ -1565,22 +1541,15 @@ function fundirLocalNoServidor(data, local) {
 }
 
 async function lerEstado() {
-  const local = await estadoTelemovel();
-  if (modo !== "servidor") return local;
-  try {
-    const res = await fetchTempo(apiUrl("api/estado"), { cache: "no-store" }, 8000);
-    if (!res.ok) return local;
-    return fundirLocalNoServidor(await res.json(), local);
-  } catch (e) {
-    return local;
-  }
+  await puxarAnunciosGit();
+  return estadoTelemovel();
 }
 
 function pintar(data) {
   ultimo = data;
   const estado = data.estado || {};
   const aCorrer = Boolean(estado.a_correr);
-  const juntos = modo === "servidor" || Boolean(apiBase) || salaLigada || gitLigado;
+  const juntos = gitLigado || Boolean(lerGitToken());
   olho.textContent = juntos
     ? (eTelemovel() ? "Fotos · iguais no PC" : "Fotos · iguais no telemóvel")
     : "Fotos das sapatilhas";
@@ -1588,8 +1557,8 @@ function pintar(data) {
   const gastos = data.gastos || lerGastos();
   selos.innerHTML = [
     juntos
-      ? `<span class="selo ok"><span class="luz"></span>Telemóvel e PC juntos</span>`
-      : `<span class="selo aviso"><span class="luz"></span>Telemóvel e PC separados</span>`,
+      ? `<span class="selo ok"><span class="luz"></span>GitHub · iguais nos dois</span>`
+      : `<span class="selo aviso"><span class="luz"></span>Falta token GitHub</span>`,
     data.tem_gemini ? `<span class="selo ok"><span class="luz"></span>Gemini ligado</span>` : `<span class="selo aviso"><span class="luz"></span>Falta Gemini</span>`,
     data.fundo ? `<span class="selo ok"><span class="luz"></span>Cena do exemplo</span>` : `<span class="selo aviso"><span class="luz"></span>Falta fundo ou exemplo</span>`,
     botVinted || data.bot_vinted ? `<span class="selo ok"><span class="luz"></span>Bot Vinted</span>` : `<span class="selo aviso"><span class="luz"></span>Bot Vinted ausente</span>`,
@@ -1714,7 +1683,7 @@ function pintarLista(data) {
   const itens = aba === "revisao" ? (data.revisao || []) : (data.prontas || []);
   lista.innerHTML = itens.length
     ? itens.map((f) => cartao(f, aba === "revisao")).join("")
-    : `<p class="vazio">${aba === "revisao" ? "Nada à espera de revisão." : (eTelemovel() ? "Ainda não há fotos prontas." : "Ainda não há fotos do telemóvel. Clica Enviar chave ao telemóvel e abre o QR no mesmo Wi-Fi.")}</p>`;
+    : `<p class="vazio">${aba === "revisao" ? "Nada à espera de revisão." : "Ainda não há fotos prontas."}</p>`;
   lista.querySelectorAll(".cartao").forEach((el) => {
     const ficha = itens.find((f) => f.id === el.dataset.id);
     const a = ficha?.analise || {};
@@ -2078,36 +2047,28 @@ document.getElementById("abrir-chaves").addEventListener("click", () => {
 });
 document.getElementById("ligar-telemovel")?.addEventListener("click", async () => {
   try {
-    let chave = lerChaves().gemini;
-    let git = lerGitToken();
-    if (modo === "servidor") {
-      try {
-        const corpo = await fetchTempo("api/chave-local", { cache: "no-store" }, 4000).then((r) => r.json());
-        if (!chave) {
-          chave = String(corpo.gemini || "").trim();
-          if (chave) gravarChaves({ gemini: chave, photoroom: "", sandbox: false });
-        }
-        if (!git) {
-          git = String(corpo.github || "").trim();
-          if (git) gravarGitToken(git);
-        }
-      } catch (e) {}
-    }
+    const chave = lerChaves().gemini;
+    const git = lerGitToken();
     if (!chave) {
-      estadoTexto.textContent = "Não há chave Gemini para enviar. Grava-a em Chaves no computador.";
+      preencherChaves();
+      dialogoChaves.showModal();
+      estadoTexto.textContent = "Grava a chave Gemini em Chaves.";
       return;
     }
-    const info = await fetchTempo("api/pc-info", { cache: "no-store" }, 4000).then((r) => r.json()).catch(() => ({}));
-    const lan = String(info.url || "").replace(/\/$/, "");
-    if (lan) gravarPcUrl(lan);
-    urlLigar = `${PAGINA_TELEMOVEL}#g=${encodeURIComponent(chave)}`;
+    if (!git) {
+      preencherChaves();
+      dialogoChaves.showModal();
+      estadoTexto.textContent = "Em Chaves cola o token GitHub. Sem isso o telemóvel e o PC não ficam iguais.";
+      return;
+    }
+    urlLigar = `${PAGINA_TELEMOVEL}#g=${encodeURIComponent(chave)}&git=${encodeURIComponent(git)}`;
     const qr = document.getElementById("qr-ligar");
     const txt = document.getElementById("url-ligar");
     if (qr) qr.src = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&margin=8&data=${encodeURIComponent(urlLigar)}`;
     if (txt) txt.textContent = urlLigar;
     await navigator.clipboard.writeText(urlLigar).catch(() => {});
     document.getElementById("dialogo-ligar")?.showModal();
-    estadoTexto.textContent = "Ligação copiada. Abre o site oficial no telemóvel. Com este PC ligado, os anúncios ficam iguais nos dois.";
+    estadoTexto.textContent = "Ligação copiada. Abre-a no telemóvel — é o site do GitHub, os anúncios ficam iguais nos dois.";
   } catch (e) {
     estadoTexto.textContent = String(e.message || e);
   }
@@ -2245,7 +2206,7 @@ lista.addEventListener("click", async (e) => {
       botao.textContent = via ? "No PC" : "Mandar para o PC";
       estadoTexto.textContent = via
         ? "As fotos estão neste computador. No PC, copia para a Vinted."
-        : "Não cheguei ao PC. Abre no telemóvel o QR de Enviar chave (mesmo Wi-Fi).";
+        : "Não gravei no GitHub. Confirma o token em Chaves.";
     } catch (err) {
       botao.disabled = false;
       botao.textContent = "Mandar para o PC";
@@ -2531,18 +2492,20 @@ async function arranque() {
   }
   pingBotVinted().catch(() => {});
   if (eTelemovel()) document.getElementById("ligar-telemovel")?.setAttribute("hidden", "");
-  document.getElementById("ajuda-entrada").textContent = "Novo anúncio → tira a sequência → escolhe o fundo. Com o PC ligado, o anúncio aparece nos dois lados.";
+  document.getElementById("ajuda-entrada").textContent = "Novo anúncio → tira a sequência → escolhe o fundo. Os anúncios ficam no GitHub, iguais no telemóvel e no PC.";
   if (!lerChaves().gemini) {
-    estadoTexto.textContent = "Falta a chave Gemini. No PC clica Enviar chave ao telemóvel e abre o QR aqui.";
+    estadoTexto.textContent = "Falta a chave Gemini. Abre Chaves.";
+  } else if (!lerGitToken()) {
+    estadoTexto.textContent = "Em Chaves cola o token GitHub para o telemóvel e o PC verem os mesmos anúncios.";
   }
   const sub = document.querySelector(".sub");
-  if (sub) sub.textContent = "Site oficial no GitHub. Anúncios iguais no telemóvel e no PC. Copiar para a Vinted é no Chrome do computador.";
+  if (sub) sub.textContent = "Só o site do GitHub. Os mesmos anúncios no telemóvel e no PC. Copiar para a Vinted é no Chrome do computador.";
   if (location.protocol === "https:" && "serviceWorker" in navigator) {
     navigator.serviceWorker.register("sw.js").catch(() => {});
   }
   atualizar().catch(() => {});
   puxarAnunciosGit().catch(() => {});
-  enviarPendentesAoPc().catch(() => {});
+  enviarPendentesAoGit().catch(() => {});
   sincronizarSala().catch(() => {});
   if (!eTelemovel() && !lerSala()) criarSala().catch(() => {});
   setInterval(() => {
@@ -2552,11 +2515,10 @@ async function arranque() {
   setInterval(() => {
     if (aCorrerLocal || aEnviar || aMandarVinted || aSincronizarGit) return;
     puxarAnunciosGit().catch(() => {});
-  }, 8000);
-  setInterval(async () => {
+  }, 4000);
+  setInterval(() => {
     if (aCorrerLocal || aEnviar || aMandarVinted) return;
-    if (modo !== "servidor") modo = await detetarModo();
-    if (modo === "servidor") enviarPendentesAoPc().catch(() => {});
+    enviarPendentesAoGit().catch(() => {});
   }, 8000);
   setInterval(() => {
     if (aCorrerLocal || aSincronizar || aEnviar) return;
