@@ -1,4 +1,12 @@
 {
   "v": 1,
-  "anuncios": []
+  "anuncios": [
+    {
+      "id": "1798564360258-6281e2eb---C-pia-2-.jpg",
+      "processado_em": "2026-12-29T17:12:40.258Z",
+      "precisa_revisao": false,
+      "titulo_en": "New Balance 1906R Running Shoes Grey Silver"
+    }
+  ],
+  "atualizado_em": "2026-12-30T19:02:35.755Z"
 }
