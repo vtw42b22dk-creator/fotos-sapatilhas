@@ -2,6 +2,12 @@
   "v": 1,
   "anuncios": [
     {
+      "id": "1798657847162-IMG_2335.jpg",
+      "processado_em": "2026-12-30T19:10:47.162Z",
+      "precisa_revisao": false,
+      "titulo_en": "Nike Invincible Run Running Shoes Grey Orange White"
+    },
+    {
       "id": "1798564360258-6281e2eb---C-pia-2-.jpg",
       "processado_em": "2026-12-29T17:12:40.258Z",
       "precisa_revisao": false,
@@ -14,5 +20,5 @@
       "titulo_en": "Grey / Orange Nike ZoomX Invincible Run"
     }
   ],
-  "atualizado_em": "2026-12-30T19:09:42.113Z"
+  "atualizado_em": "2026-12-30T19:15:15.806Z"
 }
