@@ -2,6 +2,12 @@
   "v": 1,
   "anuncios": [
     {
+      "id": "1798564360258-6281e2eb---C-pia-2-.jpg",
+      "processado_em": "2026-12-29T17:12:40.258Z",
+      "precisa_revisao": false,
+      "titulo_en": "New Balance 1906R Running Shoes Grey Silver"
+    },
+    {
       "id": "1798657611308-IMG_2327.jpg",
       "processado_em": "2026-12-30T19:06:51.308Z",
       "precisa_revisao": false,
@@ -20,17 +26,59 @@
       "titulo_en": "Nike Invincible Run Running Shoes Grey Orange White"
     },
     {
-      "id": "1798564360258-6281e2eb---C-pia-2-.jpg",
-      "processado_em": "2026-12-29T17:12:40.258Z",
+      "id": "20261228T160640-6a19b355-Gemini_Generated_Image_wb1mytwb1mytwb1m.jfif",
+      "processado_em": "2026-12-28T16:06:40.927Z",
       "precisa_revisao": false,
-      "titulo_en": "New Balance 1906R Running Shoes Grey Silver"
+      "titulo_en": "Brown Timberland Premium 6-Inch Boot"
+    },
+    {
+      "id": "20261228T160726-259b5869-1787317238.jpg",
+      "processado_em": "2026-12-28T16:07:26.189Z",
+      "precisa_revisao": false,
+      "titulo_en": "Black White Nike Air Zoom Pegasus 38"
+    },
+    {
+      "id": "20261228T160912-d65bccb8-04b27256.webp",
+      "processado_em": "2026-12-28T16:09:12.733Z",
+      "precisa_revisao": false,
+      "titulo_en": "Grey White New Balance 2002R"
+    },
+    {
+      "id": "20261228T161116-7016b22a-83abe705.webp",
+      "processado_em": "2026-12-28T16:11:16.426Z",
+      "precisa_revisao": false,
+      "titulo_en": "White Silver Navy New Balance 1906R"
     },
     {
       "id": "20261228T165011-fea0dac5-b0b2f71a.webp",
       "processado_em": "2026-12-28T16:50:11.298Z",
       "precisa_revisao": false,
       "titulo_en": "Grey / Orange Nike ZoomX Invincible Run"
+    },
+    {
+      "id": "20261229T161115-e64b450e-4ef8b466-99c1-4a1d-b0f4-e1bf19cf6288.jfif",
+      "processado_em": "2026-12-29T16:11:15.592Z",
+      "precisa_revisao": false,
+      "titulo_en": "New Balance 1906R Running Shoes Black"
+    },
+    {
+      "id": "20261229T163310-3d109b2b-a7e1ce6d.webp",
+      "processado_em": "2026-12-29T16:33:10.067Z",
+      "precisa_revisao": false,
+      "titulo_en": "New Balance 1906R Running Shoes White"
+    },
+    {
+      "id": "20261229T170411-1798563851313-3d109b2b-a7e1ce6d.webp",
+      "processado_em": "2026-12-29T17:04:11.313Z",
+      "precisa_revisao": false,
+      "titulo_en": "New Balance 1906R Running Shoes Beige White"
+    },
+    {
+      "id": "20261229T170421-1798563861096-3d109b2b-a7e1ce6d.webp",
+      "processado_em": "",
+      "precisa_revisao": false,
+      "titulo_en": "20261229T170421-1798563861096-3d109b2b-a7e1ce6d.webp"
     }
   ],
-  "atualizado_em": "2026-12-30T19:25:22.322Z"
+  "atualizado_em": "2026-12-30T20:13:37.319Z"
 }

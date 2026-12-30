@@ -2,7 +2,8 @@
 <html lang="pt">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Cache-Control" content="no-store">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://generativelanguage.googleapis.com; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#0b0b0c">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -12,159 +13,107 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.png">
   <link rel="apple-touch-icon" href="icon.png">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@600;700;800;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=32">
+  <link rel="stylesheet" href="styles.css?v=33">
 </head>
 <body>
-  <div class="fundo" aria-hidden="true"><i></i><i></i><i></i></div>
+  <div class="fundo" aria-hidden="true"><i></i><i></i></div>
+
   <header class="topo">
     <div class="marca">
-      <div class="logo"><img src="icon.png" alt="Vinted M.G."></div>
+      <div class="logo"><img src="icon.png" alt=""></div>
       <div>
         <h1>Martim Bot Pro</h1>
-        <p class="slogan"><span class="ponto-vivo"></span><span id="olho">Fotos das sapatilhas</span></p>
-        <p class="sub">Só o site do GitHub. Os mesmos anúncios no telemóvel e no PC.</p>
+        <button type="button" class="sinc" id="sinc" data-acao="sincronizar"><i class="luz"></i><span id="sinc-texto">A ligar...</span></button>
       </div>
     </div>
-    <div class="selos" id="selos"></div>
+    <div class="topo-botoes">
+      <span class="selo" id="selo-bot" hidden></span>
+      <button type="button" class="btn ghost" data-acao="definicoes">Definições</button>
+      <button type="button" class="btn principal" data-acao="novo">Novo anúncio</button>
+    </div>
   </header>
 
   <main>
-    <section class="zona-entrada" id="zona">
-      <div class="drop" id="drop">
-        <p class="drop-titulo">Novo anúncio</p>
-        <p id="ajuda-entrada">Clica em Novo anúncio, tira a sequência de fotos (tipo 7) e escolhe qual vai para o fundo. No GitHub ficam iguais no telemóvel e no PC.</p>
-        <label class="tamanho-label">Tamanho
-          <input class="texto" id="tamanho-anuncio" inputmode="numeric" placeholder="Ex: 42" autocomplete="off">
-        </label>
-        <div class="linha-botoes centro">
-          <button type="button" class="btn principal" id="novo-anuncio">Novo anúncio</button>
-          <button type="button" class="btn principal" id="tratar-rascunho" hidden>Tratar anúncio</button>
-        </div>
+    <section class="numeros" id="numeros" aria-label="Resumo"></section>
+    <div class="filtros">
+      <nav class="abas" id="abas" aria-label="Estado"></nav>
+      <div class="procura">
+        <input class="texto" id="procura" type="search" placeholder="Procurar" aria-label="Procurar" autocomplete="off">
+        <select class="texto" id="ordem" aria-label="Ordenar">
+          <option value="recentes">Recentes</option>
+          <option value="tamanho">Tamanho</option>
+          <option value="preco">Preço</option>
+        </select>
       </div>
-      <div class="acoes">
-        <fieldset class="modo-defeitos" id="modo-defeitos">
-          <legend>Na foto de fundo</legend>
-          <label class="check">
-            <input type="radio" name="modo-defeitos" value="copiar" checked>
-            Copiar a original (defeitos iguais)
-          </label>
-          <label class="check">
-            <input type="radio" name="modo-defeitos" value="corrigir">
-            Corrigir defeitos na foto
-          </label>
-          <p class="meta">Nos dois modos a IA alisa ondas e amarrutado da foto, sem mudar o par. Só “Corrigir defeitos” tira riscos e manchas.</p>
-        </fieldset>
-        <div class="linha-botoes">
-          <button type="button" class="btn principal" id="processar" hidden>Processar fotos novas</button>
-          <button type="button" class="btn ghost" id="abrir-chaves">Chaves</button>
-          <button type="button" class="btn ghost" id="ligar-telemovel">Enviar chave ao telemóvel</button>
-        </div>
-        <p class="estado" id="estado-texto">Clica em Novo anúncio, mete o tamanho e as fotos.</p>
-        <div class="barra" hidden id="barra"><span id="barra-fill"></span></div>
-        <ul class="log" id="log"></ul>
-      </div>
-    </section>
-
-    <section class="fila-numeros" id="numeros"></section>
-
-    <nav class="abas" id="abas">
-      <button type="button" class="aba ativa" data-aba="prontas">Prontas</button>
-      <button type="button" class="aba" data-aba="revisao">Para rever</button>
-      <button type="button" class="aba" data-aba="entrada">Na fila</button>
-    </nav>
-
+    </div>
     <section id="lista" class="lista"></section>
   </main>
 
-  <dialog class="dialogo" id="dialogo-fotos">
-    <h2>Fotos do anúncio</h2>
-    <p class="meta">Tira uma sequência (tipo 7). Não envia ao tirar a primeira — no fim escolhes o fundo e tratas.</p>
-    <div class="menu-coluna">
-      <label class="btn principal btn-ficheiro">Tirar fotos
-        <input class="pick" type="file" accept="image/*" capture="environment" data-pick="novo" data-camara="1">
-      </label>
-      <label class="btn btn-ficheiro">Submeter fotos
-        <input class="pick" type="file" accept="image/*" multiple data-pick="novo">
-      </label>
-      <button type="button" class="btn ghost" id="fechar-fotos">Fechar</button>
+  <button type="button" class="btn principal flutuante" data-acao="novo">Novo anúncio</button>
+
+  <dialog class="dialogo largo" id="d-novo" aria-labelledby="t-novo">
+    <header><h2 id="t-novo">Novo anúncio</h2><button type="button" class="fechar" data-acao="fechar" aria-label="Fechar">×</button></header>
+    <div class="linha-botoes">
+      <label class="btn principal ficheiro">Tirar foto<input type="file" accept="image/*" capture="environment" data-fotos="rascunho"></label>
+      <label class="btn ficheiro">Escolher fotos<input type="file" accept="image/*" multiple data-fotos="rascunho"></label>
     </div>
-  </dialog>
-
-  <dialog class="dialogo" id="dialogo-mais">
-    <h2 id="mais-titulo">Fotos</h2>
-    <p class="meta" id="mais-texto">Tira mais fotos das sapatilhas (tipo 7). Depois escolhes qual vai para o fundo.</p>
-    <div class="menu-coluna">
-      <label class="btn principal btn-ficheiro">Tirar outra
-        <input class="pick" type="file" accept="image/*" capture="environment" data-pick="extra" data-camara="1">
-      </label>
-      <label class="btn btn-ficheiro">Submeter extras
-        <input class="pick" type="file" accept="image/*" multiple data-pick="extra">
-      </label>
-      <label class="btn btn-ficheiro">Repetir a principal
-        <input class="pick" type="file" accept="image/*" data-pick="principal">
-      </label>
-      <button type="button" class="btn principal" id="mais-tratar">Tratar anúncio</button>
+    <p class="nota" id="novo-nota"></p>
+    <div class="grelha" id="novo-fotos"></div>
+    <div class="campos tres">
+      <label>Tamanho<input class="texto" id="novo-tamanho" inputmode="decimal" placeholder="42" autocomplete="off"></label>
+      <label>Preço de venda (€)<input class="texto" id="novo-preco" inputmode="decimal" placeholder="Opcional" autocomplete="off"></label>
+      <label>Quanto te custou (€)<input class="texto" id="novo-custo" inputmode="decimal" placeholder="Opcional" autocomplete="off"></label>
     </div>
+    <fieldset class="modos">
+      <legend>Na foto de fundo</legend>
+      <label><input type="radio" name="novo-modo" value="copiar"> Manter os defeitos como são</label>
+      <label><input type="radio" name="novo-modo" value="corrigir"> Corrigir defeitos na foto</label>
+    </fieldset>
+    <footer>
+      <button type="button" class="btn ghost" data-acao="limpar-rascunho">Limpar</button>
+      <button type="button" class="btn principal" id="novo-criar" data-acao="criar">Criar anúncio</button>
+    </footer>
   </dialog>
 
-  <dialog class="dialogo dialogo-largo" id="dialogo-escolher">
-    <h2>Qual vai para o fundo?</h2>
-    <p class="meta">Clica na foto que a IA deve usar no fundo. As outras ficam extra para colar na Vinted.</p>
-    <div class="grelha-escolher" id="grelha-escolher"></div>
-    <div class="menu-coluna">
-      <button type="button" class="btn principal" id="escolher-tratar">Usar esta no fundo</button>
-      <button type="button" class="btn ghost" id="fechar-escolher">Fechar</button>
-    </div>
+  <dialog class="dialogo detalhe" id="d-detalhe" aria-label="Anúncio"></dialog>
+
+  <dialog class="dialogo" id="d-pedido" aria-labelledby="t-pedido">
+    <header><h2 id="t-pedido">Refazer a foto</h2><button type="button" class="fechar" data-acao="fechar" aria-label="Fechar">×</button></header>
+    <label>O que queres mudar (opcional)
+      <textarea class="texto" id="pedido" rows="4" placeholder="Ex: mete os atacadores mais para dentro"></textarea>
+    </label>
+    <label>Foto de partida</label>
+    <div class="grelha" id="pedido-fotos"></div>
+    <fieldset class="modos">
+      <legend>Defeitos</legend>
+      <label><input type="radio" name="pedido-modo" value="copiar"> Manter os defeitos como são</label>
+      <label><input type="radio" name="pedido-modo" value="corrigir"> Corrigir defeitos na foto</label>
+    </fieldset>
+    <p class="nota">Cada foto gasta cerca de 0,06 €. A foto atual fica guardada e podes voltar a ela.</p>
+    <footer><button type="button" class="btn principal" data-acao="refazer">Gerar foto</button></footer>
   </dialog>
 
-  <dialog class="dialogo" id="dialogo-corrigir">
-    <form method="dialog" id="form-corrigir">
-      <h2>O que o Gemini deve corrigir</h2>
-      <p class="meta">A foto original mantém-se. Diz o que queres mudar: atacadores, volume, um risco, a cor, o ângulo...</p>
-      <label>Pedido
-        <textarea class="texto" id="pedido-corrigir" rows="5" placeholder="Ex: mete os atacadores mais para dentro e tira o risco da biqueira direita"></textarea>
-      </label>
-      <div class="linha-botoes">
-        <button type="submit" class="btn principal" value="gerar">Gerar outra vez</button>
-        <button type="button" class="btn ghost" id="fechar-corrigir">Fechar</button>
-      </div>
-    </form>
+  <dialog class="dialogo" id="d-definicoes" aria-labelledby="t-def">
+    <header><h2 id="t-def">Definições</h2><button type="button" class="fechar" data-acao="fechar" aria-label="Fechar">×</button></header>
+    <label>Chave Gemini
+      <input class="texto" id="def-gemini" type="password" autocomplete="off" spellcheck="false">
+    </label>
+    <label>Token GitHub
+      <input class="texto" id="def-git" type="password" autocomplete="off" spellcheck="false">
+    </label>
+    <p class="nota">Ficam só neste aparelho. O token GitHub é o que deixa este aparelho gravar anúncios; precisa da permissão public_repo.</p>
+    <p class="nota" id="def-estado" role="status"></p>
+    <footer>
+      <button type="button" class="btn ghost" data-acao="mostrar-chaves">Mostrar</button>
+      <button type="button" class="btn principal" data-acao="guardar-chaves">Guardar e testar</button>
+    </footer>
+    <p class="nota" id="def-versao"></p>
   </dialog>
 
-  <dialog class="dialogo" id="dialogo-ligar">
-    <h2>Ver no computador</h2>
-    <p class="meta">Abre esta ligação no telemóvel. É o site do GitHub — os anúncios ficam iguais nos dois.</p>
-    <div class="caixa-ligar">
-      <img id="qr-ligar" alt="QR para o telemóvel" width="220" height="220">
-      <p class="url-ligar" id="url-ligar"></p>
-    </div>
-    <div class="menu-coluna">
-      <button type="button" class="btn principal" id="copiar-ligar">Copiar ligação</button>
-      <button type="button" class="btn ghost" id="fechar-ligar">Fechar</button>
-    </div>
-  </dialog>
+  <div class="aviso" id="aviso" role="status" aria-live="polite" hidden><span></span><button type="button" hidden></button></div>
 
-  <dialog class="dialogo" id="dialogo-chaves">
-    <form method="dialog" id="form-chaves">
-      <h2>Chave Gemini</h2>
-      <p class="meta">A chave fica gravada neste telemóvel. Só precisas de a meter se a quiseres trocar.</p>
-      <label>Gemini
-        <input class="texto" id="chave-gemini" autocomplete="off" spellcheck="false">
-      </label>
-      <label>Token GitHub
-        <input class="texto" id="chave-github" autocomplete="off" spellcheck="false" placeholder="ghp_…">
-      </label>
-      <p class="meta">Obrigatório para o telemóvel e o PC verem os mesmos anúncios. Cria em github.com/settings/tokens com a permissão public_repo, cola aqui, e no PC clica Enviar chave ao telemóvel.</p>
-      <div class="linha-botoes">
-        <button type="submit" class="btn principal" value="guardar">Guardar</button>
-        <button type="button" class="btn ghost" id="fechar-chaves">Fechar</button>
-      </div>
-    </form>
-  </dialog>
-
-  <script src="app.js?v=32" charset="utf-8"></script>
+  <script src="nucleo.js?v=33"></script>
+  <script src="sync.js?v=33"></script>
+  <script src="app.js?v=33"></script>
 </body>
 </html>
