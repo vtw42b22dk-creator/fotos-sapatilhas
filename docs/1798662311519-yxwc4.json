@@ -1,5 +1,5 @@
 {
- "atualizado": "2026-12-30T20:25:18.627Z",
+ "atualizado": "2026-12-30T20:24:54.157Z",
  "confianca": 0.95,
  "cor_en": "Grey Orange White",
  "cor_pt": "cinzento e laranja",
@@ -30,5 +30,6 @@
  "sola_pt": "branco",
  "tamanho": "42,5",
  "tipo": "anuncio",
- "tipo_en": "Running Shoes"
+ "tipo_en": "Running Shoes",
+ "vintedRes": null
 }
