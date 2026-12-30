@@ -284,6 +284,8 @@ let urlLigar = "";
 let salaLigada = false;
 let gitLigado = false;
 let aSincronizarGit = false;
+let cachePastasGit = [];
+let ultimoListarGit = 0;
 let apagadosSala = new Set();
 let aRepetirPrincipal = false;
 let pickModo = "novo";
@@ -331,7 +333,9 @@ function lerApiUrl() {
 
 function gravarGitToken(token) {
   const t = String(token || "").trim();
-  if (t) localStorage.setItem(KEYS.git, t);
+  if (!t) return;
+  localStorage.setItem(KEYS.git, t);
+  idbPut("meta", { id: "git", valor: t }).catch(() => {});
 }
 
 function lerGitToken() {
@@ -432,6 +436,15 @@ async function garantirChaveGuardada() {
   if (gemini) {
     localStorage.setItem(KEYS.gemini, gemini);
     await gravarChaveIdb(gemini);
+  }
+  let git = lerGitToken();
+  if (!git) {
+    try {
+      git = String((await idbGet("meta", "git"))?.valor || "").trim();
+      if (git) localStorage.setItem(KEYS.git, git);
+    } catch (e) {}
+  } else {
+    try { await idbPut("meta", { id: "git", valor: git }); } catch (e) {}
   }
   return gemini;
 }
@@ -807,6 +820,14 @@ function textoParaGitB64(texto) {
   return btoa(unescape(encodeURIComponent(String(texto || ""))));
 }
 
+function gitB64ParaTexto(b64) {
+  return decodeURIComponent(escape(atob(String(b64 || "").replace(/\s/g, ""))));
+}
+
+function gitPath(rel) {
+  return String(rel || "").replace(/^\//, "").split("/").filter(Boolean).map(encodeURIComponent).join("/");
+}
+
 async function blobParaGitB64(blob) {
   const buf = new Uint8Array(await blob.arrayBuffer());
   let s = "";
@@ -816,28 +837,34 @@ async function blobParaGitB64(blob) {
   return btoa(s);
 }
 
-async function gitApi(path, opts = {}) {
+function gitCabecalhos(extra = {}) {
+  const headers = { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", ...extra };
   const token = lerGitToken();
-  const headers = { Accept: "application/vnd.github+json", ...(opts.headers || {}) };
   if (token) headers.Authorization = `Bearer ${token}`;
-  return fetchTempo(`https://api.github.com/repos/${GIT_REPO}/contents/${path}`, { ...opts, headers }, opts.ms || 25000);
+  return headers;
 }
 
-async function gitPut(path, contentB64, mensagem) {
-  if (!lerGitToken()) return false;
-  let sha;
-  try {
-    const atual = await gitApi(`${path}?ref=master`);
-    if (atual.ok) sha = (await atual.json()).sha;
-  } catch (e) {}
-  const corpo = { message: mensagem, content: contentB64, branch: "master" };
-  if (sha) corpo.sha = sha;
-  const r = await gitApi(path, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(corpo),
-  });
-  return r.ok;
+async function gitFetch(urlPath, opts = {}) {
+  return fetchTempo(`https://api.github.com${urlPath}`, { ...opts, headers: gitCabecalhos(opts.headers || {}) }, opts.ms || 25000);
+}
+
+async function gitApi(path, opts = {}) {
+  const bruto = String(path || "");
+  const q = bruto.indexOf("?");
+  const ficheiro = q >= 0 ? bruto.slice(0, q) : bruto;
+  const qs = q >= 0 ? bruto.slice(q) : "";
+  return gitFetch(`/repos/${GIT_REPO}/contents/${gitPath(ficheiro)}${qs}`, opts);
+}
+
+async function gitJson(urlPath, opts = {}) {
+  const r = await gitFetch(urlPath, opts);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const err = new Error(j.message || `GitHub ${r.status}`);
+    err.status = r.status;
+    throw err;
+  }
+  return j;
 }
 
 async function fetchGitFicheiro(rel) {
@@ -848,7 +875,159 @@ async function fetchGitFicheiro(rel) {
       if (r.ok) return r;
     } catch (e) {}
   }
+  if (!lerGitToken()) return null;
+  try {
+    const api = await gitApi(`${nome}?ref=master`);
+    if (api.ok) {
+      const j = await api.json();
+      if (j.download_url) {
+        const d = await fetchTempo(`${j.download_url}${j.download_url.includes("?") ? "&" : "?"}t=${Date.now()}`, { cache: "no-store" }, 20000);
+        if (d.ok) return d;
+      }
+      if (j.content && j.encoding === "base64") {
+        const bin = atob(String(j.content).replace(/\s/g, ""));
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+        const tipo = /\.json$/i.test(nome) ? "application/json" : "image/jpeg";
+        return new Response(bytes, { status: 200, headers: { "Content-Type": tipo } });
+      }
+    }
+  } catch (e) {}
   return null;
+}
+
+async function gitLerIndice() {
+  if (lerGitToken()) {
+    try {
+      const r = await gitApi("anuncios/indice.json?ref=master");
+      if (r.ok) {
+        const j = await r.json();
+        if (j.content) return JSON.parse(gitB64ParaTexto(j.content));
+      }
+    } catch (e) {}
+  }
+  try {
+    const ir = await fetchGitFicheiro("anuncios/indice.json");
+    if (ir) return await ir.json();
+  } catch (e) {}
+  return { v: 1, anuncios: [] };
+}
+
+async function gitListarPastas(forcar = false) {
+  const agora = Date.now();
+  const min = lerGitToken() ? 4000 : 70000;
+  if (!forcar && cachePastasGit.length && agora - ultimoListarGit < min) return cachePastasGit;
+  try {
+    const r = await gitApi("anuncios?ref=master");
+    if (r.status === 403 || r.status === 429) return cachePastasGit;
+    if (r.ok) {
+      const arr = await r.json();
+      if (Array.isArray(arr)) {
+        cachePastasGit = arr.filter((x) => x?.type === "dir" && x.name).map((x) => String(x.name));
+        ultimoListarGit = agora;
+      }
+    }
+  } catch (e) {}
+  return cachePastasGit;
+}
+
+async function gitPutRetry(path, contentB64, mensagem) {
+  if (!lerGitToken()) throw new Error("Falta o token GitHub em Chaves.");
+  let ultimo = "GitHub recusou o ficheiro.";
+  for (let i = 0; i < 12; i += 1) {
+    let sha;
+    try {
+      const atual = await gitApi(`${path}?ref=master`);
+      if (atual.ok) sha = (await atual.json()).sha;
+    } catch (e) {}
+    const corpo = { message: mensagem, content: contentB64, branch: "master" };
+    if (sha) corpo.sha = sha;
+    const r = await gitApi(path, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(corpo),
+      ms: 45000,
+    });
+    if (r.ok) return true;
+    const j = await r.json().catch(() => ({}));
+    ultimo = j.message || `GitHub ${r.status}`;
+    if (r.status === 401 || r.status === 403) throw new Error(ultimo);
+    await new Promise((res) => setTimeout(res, 300 + i * 200));
+  }
+  throw new Error(ultimo);
+}
+
+async function gitCommitFicheiros(ficheiros, mensagem) {
+  if (!lerGitToken()) throw new Error("Falta o token GitHub em Chaves.");
+  let ultimo = "GitHub recusou o envio.";
+  for (let tentativa = 0; tentativa < 8; tentativa += 1) {
+    try {
+      let ref;
+      try {
+        ref = await gitJson(`/repos/${GIT_REPO}/git/ref/heads/master`);
+      } catch (e) {
+        ref = await gitJson(`/repos/${GIT_REPO}/git/refs/heads/master`);
+      }
+      const commitSha = ref.object?.sha;
+      if (!commitSha) throw new Error("Não li o GitHub.");
+      const commit = await gitJson(`/repos/${GIT_REPO}/git/commits/${commitSha}`);
+      const treeItems = [];
+      for (const f of ficheiros) {
+        const blob = await gitJson(`/repos/${GIT_REPO}/git/blobs`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ content: f.contentB64, encoding: "base64" }),
+          ms: 45000,
+        });
+        treeItems.push({ path: f.path, mode: "100644", type: "blob", sha: blob.sha });
+      }
+      const tree = await gitJson(`/repos/${GIT_REPO}/git/trees`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ base_tree: commit.tree.sha, tree: treeItems }),
+      });
+      const novo = await gitJson(`/repos/${GIT_REPO}/git/commits`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: mensagem, tree: tree.sha, parents: [commitSha] }),
+      });
+      const upd = await gitFetch(`/repos/${GIT_REPO}/git/refs/heads/master`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sha: novo.sha }),
+      });
+      if (upd.ok) return true;
+      const j = await upd.json().catch(() => ({}));
+      ultimo = j.message || `GitHub ${upd.status}`;
+      if (upd.status !== 409 && upd.status !== 422) throw new Error(ultimo);
+    } catch (e) {
+      ultimo = e.message || String(e);
+      if (e.status === 401 || e.status === 403) throw e;
+    }
+    await new Promise((res) => setTimeout(res, 400 + tentativa * 250));
+  }
+  for (const f of ficheiros) {
+    await gitPutRetry(f.path, f.contentB64, mensagem);
+  }
+  return true;
+}
+
+function fundirIndice(indice, pastas, extra) {
+  const porId = new Map();
+  for (const x of indice.anuncios || []) {
+    const id = String(x?.id || "").replace(/[^a-zA-Z0-9._-]/g, "");
+    if (id) porId.set(id, x);
+  }
+  for (const nome of pastas || []) {
+    const id = String(nome || "").replace(/[^a-zA-Z0-9._-]/g, "");
+    if (id && !porId.has(id)) porId.set(id, { id, processado_em: "", precisa_revisao: false, titulo_en: id });
+  }
+  if (extra?.id) porId.set(String(extra.id), extra);
+  return {
+    v: 1,
+    anuncios: [...porId.values()].sort((a, b) => String(b.processado_em || "").localeCompare(String(a.processado_em || ""))).slice(0, 80),
+    atualizado_em: agoraIso(),
+  };
 }
 
 function siteGitHub() {
@@ -860,114 +1039,113 @@ function podeFalarComPc() {
 }
 
 async function enviarAnuncioAoGit(ficha) {
-  if (!lerGitToken() || !ficha?.fotoBlob) return "";
+  if (!lerGitToken()) throw new Error("Em Chaves cola o token GitHub. Sem isso o anúncio não passa para o PC.");
+  if (!ficha?.fotoBlob) throw new Error("Não havia foto para gravar no GitHub.");
   const ident = String(ficha.id || "").replace(/[^a-zA-Z0-9._-]/g, "");
-  if (!ident) return "";
-  try {
-    const foto = await paraJpeg(ficha.fotoBlob, 1200, 0.8);
-    const okFoto = await gitPut(`anuncios/${ident}/foto.jpg`, await blobParaGitB64(foto), `Foto ${ident}`);
-    if (!okFoto) return "";
-    if (ficha.originalBlob) {
-      await gitPut(`anuncios/${ident}/original.jpg`, await blobParaGitB64(await paraJpeg(ficha.originalBlob, 900, 0.72)), `Original ${ident}`);
-    }
-    const extras = [];
-    const listaExtras = (ficha.extrasBlobs || []).slice(0, 6);
-    for (let i = 0; i < listaExtras.length; i += 1) {
-      const nome = `extra-${i + 1}.jpg`;
-      await gitPut(`anuncios/${ident}/${nome}`, await blobParaGitB64(await paraJpeg(listaExtras[i], 900, 0.72)), `Extra ${ident}`);
-      extras.push(`anuncios/${ident}/${nome}`);
-    }
-    const fichaGit = {
-      id: ident,
-      hash: ident,
-      ficheiro_original: ficha.ficheiro_original || "telemovel.jpg",
-      foto_final: `anuncios/${ident}/foto.jpg`,
-      original_guardada: ficha.originalBlob ? `anuncios/${ident}/original.jpg` : "",
-      extras_guardadas: extras,
-      analise: ficha.analise || {},
-      precisa_revisao: Boolean(ficha.precisa_revisao),
-      motivos_revisao: ficha.motivos_revisao || [],
-      pasta: ficha.pasta || "saida",
-      fonte_foto: ficha.fonte_foto || "gemini",
-      custo_usd: ficha.custo_usd || 0,
-      erros: ficha.erros || [],
-      processado_em: ficha.processado_em || agoraIso(),
-      origem: ficha.origem || "telemovel",
-    };
-    await gitPut(`anuncios/${ident}/ficha.json`, textoParaGitB64(JSON.stringify(fichaGit)), `Ficha ${ident}`);
-    let indice = { v: 1, anuncios: [] };
-    try {
-      const ir = await fetchGitFicheiro("anuncios/indice.json");
-      if (ir) indice = await ir.json();
-    } catch (e) {}
-    const lista = (indice.anuncios || []).filter((x) => String(x.id) !== ident);
-    lista.unshift({
-      id: ident,
-      processado_em: fichaGit.processado_em,
-      precisa_revisao: fichaGit.precisa_revisao,
-      titulo_en: (fichaGit.analise || {}).titulo_en || ident,
-    });
-    indice.anuncios = lista.slice(0, 40);
-    indice.atualizado_em = agoraIso();
-    const ok = await gitPut("anuncios/indice.json", textoParaGitB64(JSON.stringify(indice, null, 2)), `Indice ${ident}`);
-    if (ok) {
-      gitLigado = true;
-      return "git";
-    }
-  } catch (e) {
-    acrescentarMsgLocal(`Não gravei no GitHub: ${e.message || e}`);
+  if (!ident) throw new Error("Esse anúncio não tem id.");
+  const foto = await paraJpeg(ficha.fotoBlob, 1200, 0.8);
+  const extras = [];
+  const listaExtras = (ficha.extrasBlobs || []).slice(0, 6);
+  const ficheiros = [{ path: `anuncios/${ident}/foto.jpg`, contentB64: await blobParaGitB64(foto) }];
+  if (ficha.originalBlob) {
+    ficheiros.push({ path: `anuncios/${ident}/original.jpg`, contentB64: await blobParaGitB64(await paraJpeg(ficha.originalBlob, 900, 0.72)) });
   }
-  return "";
+  for (let i = 0; i < listaExtras.length; i += 1) {
+    const nome = `extra-${i + 1}.jpg`;
+    ficheiros.push({ path: `anuncios/${ident}/${nome}`, contentB64: await blobParaGitB64(await paraJpeg(listaExtras[i], 900, 0.72)) });
+    extras.push(`anuncios/${ident}/${nome}`);
+  }
+  const fichaGit = {
+    id: ident,
+    hash: ident,
+    ficheiro_original: ficha.ficheiro_original || "telemovel.jpg",
+    foto_final: `anuncios/${ident}/foto.jpg`,
+    original_guardada: ficha.originalBlob ? `anuncios/${ident}/original.jpg` : "",
+    extras_guardadas: extras,
+    analise: ficha.analise || {},
+    precisa_revisao: Boolean(ficha.precisa_revisao),
+    motivos_revisao: ficha.motivos_revisao || [],
+    pasta: ficha.pasta || "saida",
+    fonte_foto: ficha.fonte_foto || "gemini",
+    custo_usd: ficha.custo_usd || 0,
+    erros: ficha.erros || [],
+    processado_em: ficha.processado_em || agoraIso(),
+    origem: ficha.origem || "telemovel",
+  };
+  ficheiros.push({ path: `anuncios/${ident}/ficha.json`, contentB64: textoParaGitB64(JSON.stringify(fichaGit)) });
+  const indice = fundirIndice(await gitLerIndice(), await gitListarPastas(true), {
+    id: ident,
+    processado_em: fichaGit.processado_em,
+    precisa_revisao: fichaGit.precisa_revisao,
+    titulo_en: (fichaGit.analise || {}).titulo_en || ident,
+  });
+  ficheiros.push({ path: "anuncios/indice.json", contentB64: textoParaGitB64(JSON.stringify(indice, null, 2)) });
+  await gitCommitFicheiros(ficheiros, `Anuncio ${ident}`);
+  gitLigado = true;
+  ficha.git_ok = true;
+  try { await idbPut("fichas", ficha); } catch (e) {}
+  return "git";
 }
 
 async function puxarAnunciosGit() {
   if (aSincronizarGit) return;
   aSincronizarGit = true;
   try {
-    const ir = await fetchGitFicheiro("anuncios/indice.json");
-    if (!ir) return;
-    const indice = await ir.json().catch(() => ({}));
-    const itens = Array.isArray(indice.anuncios) ? indice.anuncios : [];
-    if (ir.ok) gitLigado = true;
+    const indice = await gitLerIndice();
+    const pastas = await gitListarPastas();
+    const itens = fundirIndice(indice, pastas).anuncios;
+    if (itens.length) gitLigado = true;
     let mudou = false;
-    for (const resumo of itens.slice(0, 30)) {
+    const pendentes = [];
+    for (const resumo of itens.slice(0, 40)) {
       const id = String(resumo.id || "").replace(/[^a-zA-Z0-9._-]/g, "");
       if (!id) continue;
       let ja = null;
       try { ja = await idbGet("fichas", id); } catch (e) {}
-      if (ja && String(ja.processado_em || "") >= String(resumo.processado_em || "")) continue;
-      const fr = await fetchGitFicheiro(`anuncios/${id}/ficha.json`);
-      if (!fr) continue;
-      const p = await fr.json().catch(() => null);
-      if (!p) continue;
-      const fotoR = await fetchGitFicheiro(p.foto_final || `anuncios/${id}/foto.jpg`);
-      if (!fotoR) continue;
-      const foto = await fotoR.blob();
-      let original = null;
-      if (p.original_guardada) {
-        const or = await fetchGitFicheiro(p.original_guardada);
-        if (or) original = await or.blob();
-      }
-      const extras = [];
-      for (const rel of p.extras_guardadas || []) {
-        const er = await fetchGitFicheiro(rel);
-        if (er) extras.push(await er.blob());
-      }
-      const ficha = fichaDePacote({
-        ...p,
-        foto_b64: "",
-        extras_b64: [],
-      });
-      ficha.fotoBlob = foto;
-      ficha.originalBlob = original || foto;
-      ficha.extrasBlobs = extras;
-      ficha.foto_final = p.foto_final || `anuncios/${id}/foto.jpg`;
-      ficha.original_guardada = p.original_guardada || "";
-      ficha.extras_guardadas = p.extras_guardadas || [];
-      try { await idbPut("fichas", ficha); mudou = true; } catch (e) {}
+      if (ja?.fotoBlob && String(ja.processado_em || "") >= String(resumo.processado_em || "") && String(resumo.processado_em || "")) continue;
+      pendentes.push({ id, resumo });
     }
+    let i = 0;
+    async function trabalhador() {
+      while (i < pendentes.length) {
+        const idx = i;
+        i += 1;
+        const { id } = pendentes[idx];
+        try {
+          const fr = await fetchGitFicheiro(`anuncios/${id}/ficha.json`);
+          if (!fr) continue;
+          const p = await fr.json().catch(() => null);
+          if (!p) continue;
+          const fotoR = await fetchGitFicheiro(p.foto_final || `anuncios/${id}/foto.jpg`);
+          if (!fotoR) continue;
+          const foto = await fotoR.blob();
+          let original = null;
+          if (p.original_guardada) {
+            const or = await fetchGitFicheiro(p.original_guardada);
+            if (or) original = await or.blob();
+          }
+          const extras = [];
+          for (const rel of p.extras_guardadas || []) {
+            const er = await fetchGitFicheiro(rel);
+            if (er) extras.push(await er.blob());
+          }
+          const ficha = fichaDePacote({ ...p, foto_b64: "", extras_b64: [] });
+          ficha.fotoBlob = foto;
+          ficha.originalBlob = original || foto;
+          ficha.extrasBlobs = extras;
+          ficha.foto_final = p.foto_final || `anuncios/${id}/foto.jpg`;
+          ficha.original_guardada = p.original_guardada || "";
+          ficha.extras_guardadas = p.extras_guardadas || [];
+          ficha.git_ok = true;
+          await idbPut("fichas", ficha);
+          mudou = true;
+        } catch (e) {}
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(3, Math.max(pendentes.length, 1)) }, trabalhador));
     if (mudou && !aCorrerLocal && !aMandarVinted && !aEnviar) {
       try { pintar(await estadoTelemovel()); } catch (e) {}
+      if (!eTelemovel()) estadoTexto.textContent = "Anúncios iguais ao telemóvel — vieram do GitHub.";
     }
   } catch (e) {
     gitLigado = gitLigado || false;
@@ -977,37 +1155,18 @@ async function puxarAnunciosGit() {
 }
 
 async function enviarAnuncioAoPc(ficha) {
-  let via = "";
-  try {
-    const pacote = await fichaParaEnvio(ficha);
-    if (!pacote.foto) {
-      acrescentarMsgLocal("Não havia foto para enviar ao PC.");
-    } else if (!podeFalarComPc()) {
-      acrescentarMsgLocal("À espera do computador. Deixa o site das fotos aberto no PC.");
-    } else {
-      const r = await fetchTempo(apiUrl("api/anuncio"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(pacote),
-      }, 45000);
-      const j = await r.json().catch(() => ({}));
-      if (r.ok && j.ok !== false) via = "servidor";
-      else acrescentarMsgLocal(`O PC recusou o anúncio (${r.status}).`);
-    }
-  } catch (e) {
-    acrescentarMsgLocal(`Não enviei ao PC: ${e.message || e}`);
+  if (!lerGitToken()) {
+    preencherChaves();
+    dialogoChaves.showModal();
+    throw new Error("Em Chaves cola o token GitHub. Sem isso o anúncio não passa para o PC.");
   }
-  try {
-    const git = await enviarAnuncioAoGit(ficha);
-    if (git) via = via || "git";
-  } catch (e) {}
-  try {
-    if (lerSala()) {
-      await sincronizarSala();
-      via = via || "sala";
-    }
-  } catch (e) {}
-  return via;
+  if (!ficha?.fotoBlob && ficha?.foto_final) {
+    const fotoR = await fetchGitFicheiro(ficha.foto_final);
+    if (fotoR) ficha.fotoBlob = await fotoR.blob();
+  }
+  if (!ficha?.fotoBlob) throw new Error("Não havia foto para enviar ao PC.");
+  await enviarAnuncioAoGit(ficha);
+  return "git";
 }
 
 async function enviarPendentesAoGit() {
@@ -1017,16 +1176,24 @@ async function enviarPendentesAoGit() {
     let fichas = [];
     try { fichas = await idbTodos("fichas"); } catch (e) { return; }
     if (!fichas.length) return;
-    let ids = new Set();
+    const pastas = new Set(await gitListarPastas());
+    let indiceIds = new Set();
     try {
-      const ir = await fetchGitFicheiro("anuncios/indice.json");
-      const indice = ir ? await ir.json() : {};
-      ids = new Set((indice.anuncios || []).map((x) => String(x.id)));
+      indiceIds = new Set((await gitLerIndice()).anuncios.map((x) => String(x.id)));
     } catch (e) {}
     for (const f of fichas) {
-      if (!f?.id || ids.has(String(f.id)) || !f.fotoBlob) continue;
-      const via = await enviarAnuncioAoGit(f);
-      if (via) ids.add(String(f.id));
+      if (!f?.id || !f.fotoBlob || f.git_ok) continue;
+      if (pastas.has(String(f.id)) || indiceIds.has(String(f.id))) {
+        f.git_ok = true;
+        try { await idbPut("fichas", f); } catch (e) {}
+        continue;
+      }
+      try {
+        await enviarAnuncioAoGit(f);
+      } catch (e) {
+        acrescentarMsgLocal(`Não gravei no GitHub: ${e.message || e}`);
+        break;
+      }
     }
   } finally {
     aEnviarPc = false;
@@ -1494,15 +1661,15 @@ async function processarFotosAgora(lista) {
       estadoTexto.textContent = "Anúncio neste telemóvel. Em Chaves cola o token GitHub para o PC ver o mesmo.";
       dialogoChaves.showModal();
     } else {
-      const via = await enviarAnuncioAoGit(ficha);
-      if (via) {
+      try {
+        await enviarAnuncioAoGit(ficha);
         gitLigado = true;
         estadoTexto.textContent = motivos.length
           ? "Anúncio no GitHub — ficou para reveres no telemóvel e no PC."
           : "Anúncio no GitHub. No telemóvel e no PC aparece o mesmo. No PC clica Copiar para a Vinted.";
         acrescentarMsgLocal("Anúncio igual no GitHub, no telemóvel e no PC.");
-      } else {
-        estadoTexto.textContent = "Não gravei no GitHub. Confirma o token em Chaves.";
+      } catch (e) {
+        estadoTexto.textContent = `Não gravei no GitHub: ${e.message || e}`;
         dialogoChaves.showModal();
       }
     }
@@ -1541,7 +1708,6 @@ function fundirLocalNoServidor(data, local) {
 }
 
 async function lerEstado() {
-  await puxarAnunciosGit();
   return estadoTelemovel();
 }
 
@@ -1662,7 +1828,7 @@ function cartao(ficha, rever) {
           <button type="button" class="btn pequeno" data-acao="copiar-descricao">Copiar descrição</button>
           <button type="button" class="btn pequeno" data-acao="guardar-foto">Guardar foto</button>
           <button type="button" class="btn pequeno principal" data-acao="mandar-vinted">Copiar para a Vinted</button>
-          ${eTelemovel() ? `<button type="button" class="btn pequeno" data-acao="mandar-pc">Mandar para o PC</button>` : ""}
+          <button type="button" class="btn pequeno" data-acao="mandar-pc">Mandar para o PC</button>
           <button type="button" class="btn pequeno" data-acao="corrigir">Corrigir foto</button>
           <button type="button" class="btn pequeno" data-acao="repetir">Repetir fotos</button>
           ${rever ? `<button type="button" class="btn pequeno" data-acao="aprovar">Aprovar</button>` : ""}
@@ -2204,9 +2370,7 @@ lista.addEventListener("click", async (e) => {
       const via = await enviarAnuncioAoPc(ficha);
       botao.disabled = false;
       botao.textContent = via ? "No PC" : "Mandar para o PC";
-      estadoTexto.textContent = via
-        ? "As fotos estão neste computador. No PC, copia para a Vinted."
-        : "Não gravei no GitHub. Confirma o token em Chaves.";
+      estadoTexto.textContent = "Já está no GitHub. No Chrome do PC abre o mesmo site — o anúncio aparece sozinho.";
     } catch (err) {
       botao.disabled = false;
       botao.textContent = "Mandar para o PC";
@@ -2520,7 +2684,9 @@ async function arranque() {
   if (!lerChaves().gemini) {
     estadoTexto.textContent = "Falta a chave Gemini. Abre Chaves.";
   } else if (!lerGitToken()) {
-    estadoTexto.textContent = "Em Chaves cola o token GitHub para o telemóvel e o PC verem os mesmos anúncios.";
+    estadoTexto.textContent = "Em Chaves cola o token GitHub. Sem isso Mandar para o PC não funciona.";
+  } else {
+    estadoTexto.textContent = "A procurar os anúncios no GitHub...";
   }
   const sub = document.querySelector(".sub");
   if (sub) sub.textContent = "Só o site do GitHub. Os mesmos anúncios no telemóvel e no PC. Copiar para a Vinted é no Chrome do computador.";
@@ -2549,6 +2715,10 @@ async function arranque() {
     sincronizarSala();
   }, 6000);
   setInterval(() => { pingBotVinted().catch(() => {}); }, 10000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") puxarAnunciosGit().catch(() => {});
+  });
+  window.addEventListener("focus", () => puxarAnunciosGit().catch(() => {}));
 }
 
 arranque();
