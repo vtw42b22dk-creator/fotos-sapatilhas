@@ -1,5 +1,5 @@
 {
- "atualizado": "2026-12-30T20:23:32.077Z",
+ "atualizado": "2026-12-30T20:23:51.718Z",
  "confianca": 0.95,
  "cor_en": "Beige Pink",
  "cor_pt": "bege e rosa",
@@ -31,5 +31,11 @@
  "tamanho": "38,5",
  "tipo": "anuncio",
  "tipo_en": "Running Shoes",
- "vintedRes": null
+ "vintedRes": {
+  "ok": true,
+  "faltam": [],
+  "erro": "",
+  "fotos": 7,
+  "quando": "2026-12-30T20:23:51.718Z"
+ }
 }
