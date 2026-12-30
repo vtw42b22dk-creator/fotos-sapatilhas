@@ -1,5 +1,5 @@
 {
- "atualizado": "2026-12-30T20:25:59.087Z",
+ "atualizado": "2026-12-30T20:23:11.852Z",
  "confianca": 0.9,
  "cor_en": "Blue White",
  "cor_pt": "azul",
@@ -25,7 +25,12 @@
  ],
  "foto": "57fabc9fd135e7ab0102f9058ed1509f87cc00eb",
  "fotoAnterior": "e5d2c2d8b88cd4edfe7e2b033923da2d808313c6",
- "ia": null,
+ "ia": {
+  "estado": "a_correr",
+  "dev": "ywrlrxh1",
+  "quando": "2026-12-30T20:23:11.852Z",
+  "analisar": false
+ },
  "ia_usd": 0.1361013,
  "id": "1798662350595-k9dhf",
  "leveza": "super",
