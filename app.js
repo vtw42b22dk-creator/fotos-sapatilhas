@@ -5,6 +5,7 @@ const KEYS = {
   modo: "fotos_sapatilhas_modo_defeitos",
   gastos: "fotos_sapatilhas_gastos_v1",
   tamanho: "fotos_sapatilhas_tamanho",
+  pc: "fotos_sapatilhas_pc",
 };
 
 const MODELOS_GEMINI = [
@@ -267,6 +268,8 @@ let modo = "telemovel";
 let botVinted = false;
 let corrigirId = "";
 let rascunhoFotos = [];
+let janelaPc = null;
+let anunciosPcEm = 0;
 let aAdicionarExtra = false;
 let aRepetirPrincipal = false;
 let pickModo = "novo";
@@ -290,15 +293,29 @@ function chavePredefinida() {
   return String(window.FOTOS_CHAVE_GEMINI || "").trim();
 }
 
+function gravarPcUrl(url) {
+  const bruto = String(url || "").trim();
+  if (!bruto) return;
+  const limpo = (bruto.includes("://") ? bruto : `http://${bruto}`).replace(/\/$/, "");
+  localStorage.setItem(KEYS.pc, limpo);
+}
+
+function lerPcUrl() {
+  return String(localStorage.getItem(KEYS.pc) || "").trim().replace(/\/$/, "");
+}
+
 function importarChaveDaLigacao() {
   try {
     const hash = new URLSearchParams(String(location.hash || "").replace(/^#/, ""));
     const busca = new URLSearchParams(location.search);
+    const pc = String(hash.get("pc") || busca.get("pc") || "").trim();
+    if (pc) gravarPcUrl(pc);
     const g = String(hash.get("g") || busca.get("g") || "").trim();
-    if (!g) return false;
-    localStorage.setItem(KEYS.gemini, g);
-    history.replaceState({}, "", `${location.pathname}${location.search}`.replace(/[?&]g=[^&]*/g, "").replace(/\?$/, "") || "./");
-    return true;
+    if (g) localStorage.setItem(KEYS.gemini, g);
+    if (g || pc) {
+      history.replaceState({}, "", `${location.pathname}${location.search}`.replace(/[?&]g=[^&]*/g, "").replace(/\?$/, "") || "./");
+    }
+    return Boolean(g);
   } catch (e) {
     return false;
   }
@@ -547,6 +564,203 @@ async function blobParaB64(blob) {
   return dataUrl.split(",")[1] || "";
 }
 
+function b64ParaBlob(b64) {
+  const raw = String(b64 || "").replace(/^data:image\/\w+;base64,/, "");
+  if (!raw) return null;
+  try {
+    const bin = atob(raw);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], { type: "image/jpeg" });
+  } catch (e) {
+    return null;
+  }
+}
+
+async function jpegB64(blob, lado) {
+  if (!blob) return "";
+  try {
+    return await blobParaB64(await paraJpeg(blob, lado, 0.8));
+  } catch (e) {
+    try { return await blobParaB64(blob); } catch (err) { return ""; }
+  }
+}
+
+async function fichaParaEnvio(ficha) {
+  return {
+    id: ficha.id,
+    ficheiro_original: ficha.ficheiro_original,
+    analise: ficha.analise || {},
+    precisa_revisao: Boolean(ficha.precisa_revisao),
+    motivos_revisao: ficha.motivos_revisao || [],
+    fonte_foto: ficha.fonte_foto,
+    custo_usd: ficha.custo_usd || 0,
+    erros: ficha.erros || [],
+    foto: await jpegB64(ficha.fotoBlob, 1200),
+    original: await jpegB64(ficha.originalBlob, 1200),
+    extras: await Promise.all((ficha.extrasBlobs || []).map((b) => jpegB64(b, 1000))),
+  };
+}
+
+function abrirJanelaPc() {
+  const pc = lerPcUrl();
+  if (!pc) return null;
+  try {
+    janelaPc = window.open(`${pc}/receber.html`, "fotos-sapatilhas-pc");
+  } catch (e) {
+    janelaPc = null;
+  }
+  return janelaPc && !janelaPc.closed ? janelaPc : null;
+}
+
+function prepararEnvioPc() {
+  if (janelaPc && !janelaPc.closed) return janelaPc;
+  if (location.protocol === "https:" && lerPcUrl()) return abrirJanelaPc();
+  return null;
+}
+
+function enviarViaJanela(pacote, timeoutMs = 25000) {
+  return new Promise((resolve, reject) => {
+    const w = (janelaPc && !janelaPc.closed) ? janelaPc : abrirJanelaPc();
+    if (!w) {
+      reject(new Error("Permite a janela do PC (mesmo Wi-Fi e o site local aberto neste computador)."));
+      return;
+    }
+    const t = setTimeout(() => {
+      window.removeEventListener("message", onMsg);
+      reject(new Error("O computador não recebeu. Confirma o Wi-Fi e deixa o site das fotos aberto no PC."));
+    }, timeoutMs);
+    function onMsg(ev) {
+      const d = ev.data || {};
+      if (d.type === "PC_PRONTO") {
+        try { w.postMessage({ type: "ANUNCIO_PC", ficha: pacote }, "*"); } catch (e) {}
+      }
+      if (d.type === "ANUNCIO_PC_OK") {
+        clearTimeout(t);
+        window.removeEventListener("message", onMsg);
+        try { if (!w.closed) w.close(); } catch (e) {}
+        janelaPc = null;
+        if (d.ok) resolve("janela");
+        else reject(new Error(d.error || "O PC recusou o anúncio."));
+      }
+    }
+    window.addEventListener("message", onMsg);
+    try { w.postMessage({ type: "ANUNCIO_PC", ficha: pacote }, "*"); } catch (e) {}
+  });
+}
+
+async function enviarAnuncioAoPc(ficha) {
+  const pacote = await fichaParaEnvio(ficha);
+  if (!pacote.foto) throw new Error("Não há foto tratada para enviar ao PC.");
+  try {
+    const r = await fetch("api/anuncio", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(pacote),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok && j.ok !== false) return "servidor";
+  } catch (e) {}
+  if (botVinted && !eTelemovel()) {
+    try {
+      const viaBot = await mensagemBot("FOTOS_SAPATILHAS_GRAVAR_PC", { ficha: pacote }, 20000);
+      if (viaBot?.ok) return "extensao";
+    } catch (e) {}
+  }
+  if (lerPcUrl()) return enviarViaJanela(pacote);
+  return "";
+}
+
+function fichaDePacote(p) {
+  const foto = b64ParaBlob(p.foto_b64 || p.foto);
+  const original = b64ParaBlob(p.original_b64 || p.original);
+  const extras = (p.extras_b64 || p.extras || []).map(b64ParaBlob).filter(Boolean);
+  return {
+    id: p.id,
+    hash: p.id,
+    ficheiro_original: p.ficheiro_original || "telemovel.jpg",
+    fotoBlob: foto,
+    originalBlob: original || foto,
+    extrasBlobs: extras,
+    foto_final: p.foto_final,
+    original_guardada: p.original_guardada,
+    extras_guardadas: p.extras_guardadas || [],
+    analise: p.analise || {},
+    precisa_revisao: Boolean(p.precisa_revisao),
+    motivos_revisao: p.motivos_revisao || [],
+    pasta: p.pasta || "saida",
+    fonte_foto: p.fonte_foto,
+    custo_usd: p.custo_usd || 0,
+    erros: p.erros || [],
+    processado_em: p.processado_em,
+    origem: p.origem || "telemovel",
+  };
+}
+
+async function hidratarAnuncioRemoto(resumo) {
+  if (resumo?.foto_b64 || resumo?.foto) return fichaDePacote(resumo);
+  try {
+    const r = await fetch(`api/anuncio?id=${encodeURIComponent(resumo.id)}`, { cache: "no-store" });
+    if (r.ok) {
+      const j = await r.json();
+      if (j.ok && j.ficha) return fichaDePacote(j.ficha);
+    }
+  } catch (e) {}
+  try {
+    const d = await mensagemBot("FOTOS_SAPATILHAS_ANUNCIO_PC", { id: resumo.id }, 20000);
+    if (d?.ficha) return fichaDePacote(d.ficha);
+  } catch (e) {}
+  return fichaDePacote(resumo);
+}
+
+async function puxarResumosPc() {
+  if (Date.now() - anunciosPcEm < 6000) return null;
+  try {
+    const r = await fetch("api/anuncios", { cache: "no-store" });
+    if (r.ok) {
+      const j = await r.json();
+      if (j.ok && Array.isArray(j.anuncios)) {
+        anunciosPcEm = Date.now();
+        return j.anuncios;
+      }
+    }
+  } catch (e) {}
+  if (botVinted && !eTelemovel()) {
+    try {
+      const d = await mensagemBot("FOTOS_SAPATILHAS_LISTAR_PC", {}, 5000);
+      if (Array.isArray(d.anuncios)) {
+        anunciosPcEm = Date.now();
+        return d.anuncios;
+      }
+    } catch (e) {}
+  }
+  anunciosPcEm = Date.now();
+  return [];
+}
+
+async function fundirAnunciosPc(data) {
+  const remotos = await puxarResumosPc();
+  if (!remotos || !remotos.length) return data;
+  const ids = new Set([...(data.prontas || []), ...(data.revisao || [])].map((f) => String(f.id)));
+  for (const resumo of remotos) {
+    const ident = String(resumo.id || "");
+    if (!ident || ids.has(ident)) continue;
+    let ficha = null;
+    try {
+      ficha = await hidratarAnuncioRemoto(resumo);
+    } catch (e) {
+      continue;
+    }
+    if (!ficha?.fotoBlob && !ficha?.foto_final) continue;
+    ids.add(ident);
+    try { await idbPut("fichas", ficha); } catch (e) {}
+    if (ficha.precisa_revisao) data.revisao = [ficha, ...(data.revisao || [])];
+    else data.prontas = [ficha, ...(data.prontas || [])];
+  }
+  data.total_processadas = (data.prontas || []).length + (data.revisao || []).length;
+  return data;
+}
+
 async function fetchGemini(modelo, corpo, ms) {
   const chave = lerChaves().gemini.trim();
   const ctrl = new AbortController();
@@ -752,6 +966,7 @@ async function estadoTelemovel() {
     mensagens: (ultimo?.estado || {}).mensagens || [],
     erro: (!c.gemini) ? "Abre Chaves e cola a chave Gemini (só neste telemóvel)." : "",
   };
+  if (!eTelemovel()) return fundirAnunciosPc(data);
   return data;
 }
 
@@ -951,6 +1166,13 @@ async function processarFotosAgora(lista) {
     } catch (e) {
       acrescentarMsgLocal(`Anúncio gerado; não gravei no browser: ${e.message}`);
     }
+    try {
+      const via = await enviarAnuncioAoPc(ficha);
+      if (via) acrescentarMsgLocal("As fotos já estão no PC para copiar para a Vinted.");
+      else if (eTelemovel()) acrescentarMsgLocal("Anúncio pronto neste telemóvel. Se não aparecer no PC, abre a ligação do Wi-Fi ou carrega em Mandar para o PC.");
+    } catch (e) {
+      acrescentarMsgLocal(`Não enviei ao PC: ${e.message || e}`);
+    }
     aba = motivos.length ? "revisao" : "prontas";
     abas.querySelectorAll(".aba").forEach((b) => b.classList.toggle("ativa", b.dataset.aba === aba));
     let data;
@@ -1073,12 +1295,20 @@ function fotoSrc(ficha) {
 
 function extrasHtml(ficha) {
   const extras = ficha.extrasBlobs || [];
-  if (!extras.length) return "";
-  const thumbs = extras.map((blob, i) => {
-    const src = blobUrl(`${ficha.id}-x${i}`, blob);
+  if (extras.length) {
+    const thumbs = extras.map((blob, i) => {
+      const src = blobUrl(`${ficha.id}-x${i}`, blob);
+      return src ? `<img src="${esc(src)}" alt="extra ${i + 1}">` : "";
+    }).join("");
+    return `<div class="extras">${thumbs}<p class="meta">${extras.length} extra(s) vão para a Vinted sem fundo</p></div>`;
+  }
+  const rels = ficha.extras_guardadas || [];
+  if (!rels.length) return "";
+  const thumbs = rels.map((rel, i) => {
+    const src = urlFicheiro(rel);
     return src ? `<img src="${esc(src)}" alt="extra ${i + 1}">` : "";
   }).join("");
-  return `<div class="extras">${thumbs}<p class="meta">${extras.length} extra(s) vão para a Vinted sem fundo</p></div>`;
+  return `<div class="extras">${thumbs}<p class="meta">${rels.length} extra(s) vão para a Vinted sem fundo</p></div>`;
 }
 
 function cartao(ficha, rever) {
@@ -1108,6 +1338,7 @@ function cartao(ficha, rever) {
           <button type="button" class="btn pequeno" data-acao="copiar-descricao">Copiar descrição</button>
           <button type="button" class="btn pequeno" data-acao="guardar-foto">Guardar foto</button>
           <button type="button" class="btn pequeno principal" data-acao="mandar-vinted">Copiar para a Vinted</button>
+          <button type="button" class="btn pequeno" data-acao="mandar-pc">Mandar para o PC</button>
           <button type="button" class="btn pequeno" data-acao="corrigir">Corrigir foto</button>
           <button type="button" class="btn pequeno" data-acao="repetir">Repetir fotos</button>
           ${rever ? `<button type="button" class="btn pequeno" data-acao="aprovar">Aprovar</button>` : ""}
@@ -1279,7 +1510,7 @@ function abrirEscolherPrincipal() {
   dialogoMais?.close();
   principalIndex = Math.max(0, Math.min(principalIndex, rascunhoFotos.length - 1));
   pintarEscolha();
-  dialogoEscolher?.showModal();
+  if (dialogoEscolher && !dialogoEscolher.open) dialogoEscolher.showModal();
 }
 
 function copiarFicheiro(f) {
@@ -1300,13 +1531,16 @@ function pintarRascunho() {
 
 function textoMaisFotos() {
   const n = rascunhoFotos.length;
-  const extras = Math.max(0, n - 1);
   const el = document.getElementById("mais-texto");
+  const tit = document.getElementById("mais-titulo");
+  if (tit) tit.textContent = n ? `Fotos (${n})` : "Fotos";
   if (!el) return;
-  if (n <= 1) {
-    el.textContent = "A principal já está. Podes meter extras ou tratar já o anúncio.";
+  if (n >= 7) {
+    el.textContent = `Já tens ${n} fotos. Trata o anúncio ou tira mais.`;
+  } else if (n === 1) {
+    el.textContent = "Já tens 1 foto. Tira a seguinte (objetivo: 7) e no fim trata o anúncio.";
   } else {
-    el.textContent = `Principal + ${extras} extra(s). Podes meter mais, ou tratar já.`;
+    el.textContent = `Já tens ${n} fotos. Tira a seguinte (objetivo: 7) e no fim escolhes o fundo.`;
   }
 }
 
@@ -1319,7 +1553,9 @@ function abrirMenuFotos() {
 
 function abrirMaisFotos() {
   textoMaisFotos();
-  dialogoMais?.showModal();
+  dialogoFotos?.close();
+  dialogoEscolher?.close();
+  if (dialogoMais && !dialogoMais.open) dialogoMais.showModal();
 }
 
 function receberFotos(ficheiros, origem) {
@@ -1331,16 +1567,24 @@ function receberFotos(ficheiros, origem) {
   }
   if (origem === "principal") {
     rascunhoFotos = [lista[0], ...rascunhoFotos.slice(1)];
-  } else if (origem === "extra" || aAdicionarExtra) {
+  } else if (origem === "extra" || origem === "camara" || aAdicionarExtra) {
     rascunhoFotos.push(...lista);
     aAdicionarExtra = false;
   } else {
     rascunhoFotos = lista;
   }
   aRepetirPrincipal = false;
-  principalIndex = 0;
+  principalIndex = Math.min(principalIndex, Math.max(0, rascunhoFotos.length - 1));
   pintarRascunho();
   const n = rascunhoFotos.length;
+  const sequencia = origem === "camara" || origem === "extra";
+  if (sequencia) {
+    estadoTexto.textContent = n >= 7
+      ? `Tenho ${n} fotos. Podes tratar o anúncio ou tirar mais.`
+      : `Tenho ${n} foto${n === 1 ? "" : "s"}. Tira a seguinte (objetivo: 7) ou trata já.`;
+    abrirMaisFotos();
+    return;
+  }
   if (n > 1) {
     estadoTexto.textContent = `Tenho ${n} fotos. Escolhe qual vai para o fundo.`;
     abrirEscolherPrincipal();
@@ -1401,29 +1645,37 @@ async function enviarRascunho() {
   limparUrlsEscolha();
   fecharDialogosFotos();
   pintarRascunho();
+  prepararEnvioPc();
   await enviarFicheiros(lista);
+}
+
+function reciclarCamara(el) {
+  if (!el?.dataset?.camara) return;
+  const clone = el.cloneNode(true);
+  clone.value = "";
+  el.replaceWith(clone);
 }
 
 function aplicarPick(el) {
   const files = [...(el.files || [])];
-  el.value = "";
   pickModo = el.dataset.pick || "novo";
   aAdicionarExtra = pickModo === "extra";
   aRepetirPrincipal = pickModo === "principal";
   const origem = pickModo === "principal" ? "principal" : (pickModo === "extra" ? "extra" : (el.dataset.camara ? "camara" : "galeria"));
+  reciclarCamara(el);
   receberFotos(files, origem);
 }
 
-document.querySelectorAll("input.pick").forEach((el) => {
-  el.addEventListener("change", () => aplicarPick(el));
+document.addEventListener("change", (e) => {
+  const el = e.target;
+  if (!(el instanceof HTMLInputElement) || !el.classList.contains("pick")) return;
+  aplicarPick(el);
 });
 document.getElementById("fechar-fotos")?.addEventListener("click", () => {
   dialogoFotos?.close();
-  if (rascunhoFotos.length > 1) abrirEscolherPrincipal();
-  else if (rascunhoFotos.length && lerTamanho()) enviarRascunho();
-  else if (rascunhoFotos.length) {
+  if (rascunhoFotos.length) {
     pintarRascunho();
-    estadoTexto.textContent = "Fotos prontas. Indica o tamanho e clica em Tratar anúncio.";
+    abrirMaisFotos();
   }
 });
 document.getElementById("mais-tratar")?.addEventListener("click", () => {
@@ -1444,6 +1696,7 @@ document.getElementById("escolher-tratar")?.addEventListener("click", () => envi
 document.getElementById("fechar-escolher")?.addEventListener("click", () => {
   dialogoEscolher?.close();
   pintarRascunho();
+  if (rascunhoFotos.length) abrirMaisFotos();
 });
 
 ["dragenter", "dragover"].forEach((ev) => {
@@ -1477,9 +1730,20 @@ document.getElementById("ligar-telemovel")?.addEventListener("click", async () =
       estadoTexto.textContent = "Não há chave Gemini para enviar. Grava-a em Chaves no computador.";
       return;
     }
-    const url = `${PAGINA_TELEMOVEL}#g=${encodeURIComponent(chave)}`;
+    let lan = "";
+    try {
+      const info = await fetch("api/pc-info", { cache: "no-store" }).then((r) => r.json());
+      lan = String(info.url || "").replace(/\/$/, "");
+      if (lan) gravarPcUrl(lan);
+    } catch (e) {}
+    const lanOk = lan && !/127\.0\.0\.1|localhost/i.test(lan);
+    const url = lanOk
+      ? `${lan}/#g=${encodeURIComponent(chave)}`
+      : `${PAGINA_TELEMOVEL}#g=${encodeURIComponent(chave)}${lan ? `&pc=${encodeURIComponent(lan.replace(/^https?:\/\//, ""))}` : ""}`;
     await navigator.clipboard.writeText(url);
-    estadoTexto.textContent = "Ligação copiada. Abre-a uma vez no telemóvel: a chave fica gravada.";
+    estadoTexto.textContent = lanOk
+      ? "Ligação copiada. No telemóvel, mesmo Wi-Fi, abre essa ligação. As fotos ficam neste PC."
+      : "Ligação copiada. Abre-a no telemóvel. Se o PC não receber as fotos, usa o site local no mesmo Wi-Fi.";
   } catch (e) {
     estadoTexto.textContent = String(e.message || e);
   }
@@ -1500,6 +1764,10 @@ document.getElementById("novo-anuncio").addEventListener("click", () => {
   aAdicionarExtra = false;
   aRepetirPrincipal = false;
   pickModo = "novo";
+  if (rascunhoFotos.length) {
+    abrirMaisFotos();
+    return;
+  }
   abrirMenuFotos();
 });
 document.getElementById("tamanho-anuncio")?.addEventListener("change", () => {
@@ -1581,6 +1849,36 @@ lista.addEventListener("click", async (e) => {
     a.href = img.src;
     a.download = `${cartaoEl.dataset.id || "sapatilhas"}.jpg`;
     a.click();
+  }
+  if (botao.dataset.acao === "mandar-pc") {
+    botao.disabled = true;
+    botao.textContent = "A enviar...";
+    try {
+      prepararEnvioPc();
+      let ficha = [...(ultimo?.prontas || []), ...(ultimo?.revisao || [])].find((f) => f.id === cartaoEl.dataset.id);
+      if (modo === "telemovel") {
+        ficha = (await idbGet("fichas", cartaoEl.dataset.id)) || ficha;
+      } else if (ficha && !ficha.fotoBlob && ficha.foto_final) {
+        ficha = {
+          ...ficha,
+          fotoBlob: await (await fetch(urlFicheiro(ficha.foto_final))).blob(),
+          originalBlob: ficha.original_guardada ? await (await fetch(urlFicheiro(ficha.original_guardada))).blob() : null,
+          extrasBlobs: await blobsExtras(ficha),
+        };
+      }
+      if (!ficha) throw new Error("Não encontrei esse anúncio.");
+      const via = await enviarAnuncioAoPc(ficha);
+      botao.disabled = false;
+      botao.textContent = via ? "No PC" : "Mandar para o PC";
+      estadoTexto.textContent = via
+        ? "As fotos estão neste computador. No PC, copia para a Vinted."
+        : "Não cheguei ao PC. Mesmo Wi-Fi, site local aberto, e permite a janela nova.";
+    } catch (err) {
+      botao.disabled = false;
+      botao.textContent = "Mandar para o PC";
+      estadoTexto.textContent = String(err.message || err);
+    }
+    return;
   }
   if (botao.dataset.acao === "mandar-vinted") {
     aMandarVinted = true;
@@ -1850,7 +2148,7 @@ async function arranque() {
   await pingBotVinted();
   if (modo === "telemovel") {
     document.getElementById("ajuda-entrada").textContent =
-      "Novo anúncio → fotos → escolhes o fundo → tamanho. Copiar para a Vinted no Chrome do PC cola a editada, as extras, o título e a descrição.";
+      "Novo anúncio → tira uma sequência (tipo 7) → escolhes o fundo → tamanho. As mesmas fotos aparecem no PC para copiar para a Vinted.";
     if (!lerChaves().gemini) {
       estadoTexto.textContent = "Falta a chave Gemini. No computador, carrega em Enviar chave ao telemóvel e abre a ligação aqui uma vez.";
     }

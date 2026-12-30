@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="pt">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Receber anúncio · Martim Bot</title>
+  <style>
+    :root { color-scheme: dark; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      font-family: Inter, Segoe UI, sans-serif;
+      background: #0b0b0c;
+      color: #f4f4f5;
+    }
+    main {
+      width: min(28rem, calc(100vw - 2rem));
+      padding: 1.4rem 1.3rem;
+      border: 1px solid #2a2a2e;
+      border-radius: 18px;
+      background: #141416;
+    }
+    h1 { margin: 0 0 .5rem; font-size: 1.15rem; }
+    p { margin: 0; color: #b8b8be; line-height: 1.45; }
+    .ok { color: #7dffa6; }
+    .erro { color: #ff8a8a; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Receber do telemóvel</h1>
+    <p id="s">À espera das fotos do telemóvel…</p>
+  </main>
+  <script>
+    const s = document.getElementById("s");
+    async function gravar(ficha, origem) {
+      const r = await fetch("/api/anuncio", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(ficha || {}),
+      });
+      const j = await r.json().catch(() => ({}));
+      const ok = Boolean(r.ok && j.ok);
+      s.className = ok ? "ok" : "erro";
+      s.textContent = ok
+        ? "Anúncio no PC. Já podes copiar para a Vinted neste computador."
+        : (j.erro || "Não gravei o anúncio.");
+      origem?.postMessage({ type: "ANUNCIO_PC_OK", ok, error: j.erro || "" }, "*");
+    }
+    window.addEventListener("message", (e) => {
+      const d = e.data || {};
+      if (d.type !== "ANUNCIO_PC") return;
+      s.textContent = "A gravar as fotos neste PC…";
+      gravar(d.ficha, e.source).catch((err) => {
+        s.className = "erro";
+        s.textContent = String(err.message || err);
+        try { e.source.postMessage({ type: "ANUNCIO_PC_OK", ok: false, error: String(err.message || err) }, "*"); } catch (x) {}
+      });
+    });
+    if (window.opener) {
+      try { window.opener.postMessage({ type: "PC_PRONTO" }, "*"); } catch (e) {}
+    }
+  </script>
+</body>
+</html>

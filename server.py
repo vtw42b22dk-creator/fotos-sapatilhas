@@ -12,6 +12,7 @@ import mimetypes
 import os
 import re
 import shutil
+import socket
 import threading
 import time
 import traceback
@@ -32,6 +33,7 @@ DADOS = RAIZ / "dados"
 REGISTO = DADOS / "registo.json"
 TRABALHO = DADOS / "trabalho"
 EXTRAS = DADOS / "extras"
+ANUNCIOS = DADOS / "anuncios"
 FUNDO = RAIZ / "fundo.jpg"
 EXEMPLO = RAIZ / "exemplo.jpg"
 CSV_FICHAS = SAIDA / "fichas.csv"
@@ -280,8 +282,164 @@ def carregar_env() -> dict:
 
 
 def garantir_pastas() -> None:
-    for pasta in (ENTRADA, SAIDA, REVISAO, PROCESSADAS, DADOS, TRABALHO, EXTRAS):
+    for pasta in (ENTRADA, SAIDA, REVISAO, PROCESSADAS, DADOS, TRABALHO, EXTRAS, ANUNCIOS):
         pasta.mkdir(parents=True, exist_ok=True)
+
+
+def ip_privado(ip: str) -> bool:
+    ip = (ip or "").split("%")[0]
+    if ip in {"127.0.0.1", "::1"}:
+        return True
+    partes = ip.split(".")
+    if len(partes) != 4:
+        return False
+    try:
+        a, b = int(partes[0]), int(partes[1])
+    except ValueError:
+        return False
+    return a == 10 or (a == 192 and b == 168) or (a == 172 and 16 <= b <= 31)
+
+
+def ip_lan() -> str:
+    candidatos = []
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.settimeout(0.4)
+        s.connect(("8.8.8.8", 80))
+        candidatos.append(s.getsockname()[0])
+        s.close()
+    except Exception:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if ip and ip not in candidatos:
+                candidatos.append(ip)
+    except Exception:
+        pass
+    for ip in candidatos:
+        if ip_privado(ip) and not str(ip).startswith("127."):
+            return ip
+    return "127.0.0.1"
+
+
+def _bytes_de_b64(dados) -> bytes:
+    if not dados:
+        return b""
+    texto = str(dados).strip()
+    if not texto:
+        return b""
+    if "," in texto and texto[:5].lower() == "data:":
+        texto = texto.split(",", 1)[1]
+    try:
+        return base64.b64decode(texto)
+    except Exception:
+        return b""
+
+
+def gravar_bytes_b64(pasta: Path, nome: str, dados) -> str:
+    bruto = _bytes_de_b64(dados)
+    if not bruto:
+        return ""
+    alvo = pasta / nome
+    alvo.write_bytes(bruto)
+    return str(alvo.relative_to(RAIZ)).replace("\\", "/")
+
+
+def gravar_anuncio_remoto(dados: dict) -> dict:
+    garantir_pastas()
+    ident = re.sub(r"[^a-zA-Z0-9._-]", "", str(dados.get("id") or "")) or str(int(time.time() * 1000))
+    pasta = ANUNCIOS / ident
+    pasta.mkdir(parents=True, exist_ok=True)
+    foto = gravar_bytes_b64(pasta, "foto.jpg", dados.get("foto"))
+    original = gravar_bytes_b64(pasta, "original.jpg", dados.get("original"))
+    extras_rel = []
+    extras = dados.get("extras") or []
+    if not isinstance(extras, list):
+        extras = []
+    for i, extra in enumerate(extras, start=1):
+        rel = gravar_bytes_b64(pasta, f"extra-{i}.jpg", extra)
+        if rel:
+            extras_rel.append(rel)
+    if not foto:
+        raise RuntimeError("Não recebi a foto tratada do telemóvel.")
+    analise = dados.get("analise") if isinstance(dados.get("analise"), dict) else {}
+    ficha = {
+        "id": ident,
+        "hash": ident,
+        "ficheiro_original": str(dados.get("ficheiro_original") or "telemovel.jpg"),
+        "foto_final": foto,
+        "original_guardada": original,
+        "extras_guardadas": extras_rel,
+        "analise": analise,
+        "precisa_revisao": bool(dados.get("precisa_revisao")),
+        "motivos_revisao": dados.get("motivos_revisao") or [],
+        "pasta": "saida/revisao" if dados.get("precisa_revisao") else "saida",
+        "fonte_foto": dados.get("fonte_foto") or "gemini",
+        "custo_usd": dados.get("custo_usd") or 0,
+        "erros": dados.get("erros") or [],
+        "processado_em": agora_iso(),
+        "origem": "telemovel",
+    }
+    (pasta / "ficha.json").write_text(json.dumps(ficha, ensure_ascii=False, indent=2), encoding="utf-8")
+    registo = ler_registo()
+    registo.setdefault("ficheiros", {})[ident] = ficha
+    gravar_registo(registo)
+    escrever_csv(registo)
+    titulo = analise.get("titulo_en") or ident
+    acrescentar_msg(f"Recebi o anúncio do telemóvel: {titulo}")
+    return ficha
+
+
+def _ficheiro_b64(rel: str) -> str:
+    if not rel:
+        return ""
+    alvo = caminho_seguro(rel)
+    if not alvo:
+        return ""
+    return base64.b64encode(alvo.read_bytes()).decode("ascii")
+
+
+def ficha_para_cliente(ficha: dict, com_bytes: bool = False) -> dict:
+    out = dict(ficha)
+    if com_bytes:
+        out["foto_b64"] = _ficheiro_b64(ficha.get("foto_final") or "")
+        out["original_b64"] = _ficheiro_b64(ficha.get("original_guardada") or "")
+        out["extras_b64"] = [_ficheiro_b64(rel) for rel in (ficha.get("extras_guardadas") or [])]
+    return out
+
+
+def listar_anuncios(com_bytes: bool = False) -> list:
+    garantir_pastas()
+    por_id = {}
+    if ANUNCIOS.exists():
+        for pasta in ANUNCIOS.iterdir():
+            fj = pasta / "ficha.json"
+            if not fj.is_file():
+                continue
+            try:
+                ficha = json.loads(fj.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if isinstance(ficha, dict) and ficha.get("id"):
+                por_id[str(ficha["id"])] = ficha
+    for item in (ler_registo().get("ficheiros") or {}).values():
+        ident = str(item.get("id") or "")
+        if ident:
+            por_id.setdefault(ident, item)
+    lista = list(por_id.values())
+    lista.sort(key=lambda x: x.get("processado_em") or "", reverse=True)
+    return [ficha_para_cliente(f, com_bytes) for f in lista[:40]]
+
+
+def achar_anuncio(ident: str) -> dict | None:
+    ident = str(ident or "").strip()
+    if not ident:
+        return None
+    for ficha in listar_anuncios(com_bytes=False):
+        if str(ficha.get("id")) == ident:
+            return ficha
+    return None
 
 
 def ler_registo() -> dict:
@@ -939,6 +1097,12 @@ def resumo_site() -> dict:
     env = carregar_env()
     registo = ler_registo()
     fichas = list(registo.get("ficheiros", {}).values())
+    por_id = {str(f.get("id") or f.get("hash") or i): f for i, f in enumerate(fichas)}
+    for extra in listar_anuncios(com_bytes=False):
+        ident = str(extra.get("id") or "")
+        if ident and ident not in por_id:
+            por_id[ident] = extra
+            fichas.append(extra)
     fichas.sort(key=lambda x: x.get("processado_em") or "", reverse=True)
     with estado_lock:
         estado = dict(ESTADO)
@@ -1085,11 +1249,18 @@ class Handler(SimpleHTTPRequestHandler):
         print("[%s] %s" % (self.log_date_time_string(), format % args))
 
     def end_headers(self):
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         caminho = (self.path or "").split("?", 1)[0].lower()
-        if caminho.endswith((".js", ".css", ".html", ".webmanifest")) or caminho in {"/", "/index.html"}:
+        if caminho.endswith((".js", ".css", ".html", ".webmanifest")) or caminho in {"/", "/index.html", "/receber.html"}:
             self.send_header("Cache-Control", "no-store, max-age=0")
             self.send_header("Pragma", "no-cache")
         super().end_headers()
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self.end_headers()
 
     def _json(self, codigo: int, payload: dict) -> None:
         corpo = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -1119,11 +1290,32 @@ class Handler(SimpleHTTPRequestHandler):
             self._json(200, resumo_site())
             return
         if parsed.path == "/api/chave-local":
-            if self.client_address[0] not in {"127.0.0.1", "::1"}:
-                self._json(403, {"ok": False, "erro": "Só neste computador."})
+            if not ip_privado(self.client_address[0]):
+                self._json(403, {"ok": False, "erro": "Só neste computador ou na rede de casa."})
                 return
             env = carregar_env()
             self._json(200, {"ok": True, "gemini": env.get("GEMINI_API_KEY") or ""})
+            return
+        if parsed.path == "/api/pc-info":
+            ip = ip_lan()
+            self._json(200, {
+                "ok": True,
+                "lan": ip,
+                "porta": PORTA,
+                "url": f"http://{ip}:{PORTA}/",
+            })
+            return
+        if parsed.path == "/api/anuncios":
+            self._json(200, {"ok": True, "anuncios": listar_anuncios(com_bytes=False)})
+            return
+        if parsed.path == "/api/anuncio":
+            qs = urllib.parse.parse_qs(parsed.query)
+            ident = str((qs.get("id") or [""])[0]).strip()
+            ficha = achar_anuncio(ident)
+            if not ficha:
+                self._json(404, {"ok": False, "erro": "Não encontrei esse anúncio."})
+                return
+            self._json(200, {"ok": True, "ficha": ficha_para_cliente(ficha, com_bytes=True)})
             return
         if parsed.path == "/api/ficheiro":
             qs = urllib.parse.parse_qs(parsed.query)
@@ -1175,6 +1367,11 @@ class Handler(SimpleHTTPRequestHandler):
                     str(dados.get("pedido") or ""),
                     bool(dados.get("corrigir_defeitos")),
                 )
+                self._json(200, {"ok": True, "ficha": ficha})
+                return
+            if parsed.path == "/api/anuncio":
+                dados = self._ler_json()
+                ficha = gravar_anuncio_remoto(dados)
                 self._json(200, {"ok": True, "ficha": ficha})
                 return
             self._json(404, {"ok": False, "erro": "Rota desconhecida."})
@@ -1279,10 +1476,13 @@ def main() -> None:
     garantir_pastas()
     if not REGISTO.exists():
         gravar_registo({"ficheiros": {}})
-    servidor = ThreadingHTTPServer(("127.0.0.1", PORTA), Handler)
+    lan = ip_lan()
+    servidor = ThreadingHTTPServer(("0.0.0.0", PORTA), Handler)
     print(f"Site das fotos: http://127.0.0.1:{PORTA}")
+    print(f"No telemóvel (mesmo Wi-Fi): http://{lan}:{PORTA}")
     print("Pastas dentro do site: entrada/, saida/, saida/revisao/, processadas/")
     print("Deixa esta janela aberta enquanto usas o site.")
+    print("Se o telemóvel não abrir, permite a porta 8765 no firewall do Windows.")
     try:
         servidor.serve_forever()
     except KeyboardInterrupt:

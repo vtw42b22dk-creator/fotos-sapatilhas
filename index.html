@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@600;700;800;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=20">
+  <link rel="stylesheet" href="styles.css?v=21">
 </head>
 <body>
   <div class="fundo" aria-hidden="true"><i></i><i></i><i></i></div>
@@ -34,7 +34,7 @@
     <section class="zona-entrada" id="zona">
       <div class="drop" id="drop">
         <p class="drop-titulo">Novo anúncio</p>
-        <p id="ajuda-entrada">Clica em Novo anúncio, mete as fotos e escolhe qual vai para o fundo. As outras ficam extra para a Vinted.</p>
+        <p id="ajuda-entrada">Clica em Novo anúncio, tira a sequência de fotos (tipo 7) e escolhe qual vai para o fundo. No PC aparecem as mesmas para copiar para a Vinted.</p>
         <label class="tamanho-label">Tamanho
           <input class="texto" id="tamanho-anuncio" inputmode="numeric" placeholder="Ex: 42" autocomplete="off">
         </label>
@@ -79,7 +79,7 @@
 
   <dialog class="dialogo" id="dialogo-fotos">
     <h2>Fotos do anúncio</h2>
-    <p class="meta">Podes meter várias. A seguir escolhes qual a IA usa no fundo; as outras vão extra para a Vinted.</p>
+    <p class="meta">Tira uma sequência (tipo 7). Não envia ao tirar a primeira — no fim escolhes o fundo e tratas.</p>
     <div class="menu-coluna">
       <label class="btn principal btn-ficheiro">Tirar fotos
         <input class="pick" type="file" accept="image/*" capture="environment" data-pick="novo" data-camara="1">
@@ -92,10 +92,10 @@
   </dialog>
 
   <dialog class="dialogo" id="dialogo-mais">
-    <h2>Mais fotos?</h2>
-    <p class="meta" id="mais-texto">A principal já está. Podes acrescentar extras para a Vinted, ou tratar já o anúncio.</p>
+    <h2 id="mais-titulo">Fotos</h2>
+    <p class="meta" id="mais-texto">Tira mais fotos das sapatilhas (tipo 7). Depois escolhes qual vai para o fundo.</p>
     <div class="menu-coluna">
-      <label class="btn btn-ficheiro">Tirar extra
+      <label class="btn principal btn-ficheiro">Tirar outra
         <input class="pick" type="file" accept="image/*" capture="environment" data-pick="extra" data-camara="1">
       </label>
       <label class="btn btn-ficheiro">Submeter extras
@@ -146,6 +146,6 @@
     </form>
   </dialog>
 
-  <script src="app.js?v=20" charset="utf-8"></script>
+  <script src="app.js?v=21" charset="utf-8"></script>
 </body>
 </html>
