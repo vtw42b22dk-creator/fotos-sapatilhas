@@ -7,6 +7,7 @@ const KEYS = {
   tamanho: "fotos_sapatilhas_tamanho",
   pc: "fotos_sapatilhas_pc",
   sala: "fotos_sapatilhas_sala",
+  api: "fotos_sapatilhas_api",
 };
 
 const MODELOS_GEMINI = [
@@ -266,6 +267,7 @@ let aEnviar = false;
 let aMandarVinted = false;
 let aCorrerLocal = false;
 let modo = "telemovel";
+let apiBase = "";
 let botVinted = false;
 let corrigirId = "";
 let rascunhoFotos = [];
@@ -307,6 +309,20 @@ function lerPcUrl() {
   return String(localStorage.getItem(KEYS.pc) || "").trim().replace(/\/$/, "");
 }
 
+function gravarApiUrl(url) {
+  const limpo = String(url || "").trim().replace(/\/$/, "");
+  if (/^https:\/\//i.test(limpo)) localStorage.setItem(KEYS.api, limpo);
+}
+
+function lerApiUrl() {
+  return String(localStorage.getItem(KEYS.api) || "").trim().replace(/\/$/, "");
+}
+
+function apiUrl(path) {
+  const p = String(path || "").replace(/^\//, "");
+  return apiBase ? `${apiBase}/${p}` : p;
+}
+
 function lerSala() {
   try {
     const v = String(localStorage.getItem(KEYS.sala) || "").trim();
@@ -339,12 +355,14 @@ function importarChaveDaLigacao() {
     const busca = new URLSearchParams(location.search);
     const pc = String(hash.get("pc") || busca.get("pc") || "").trim();
     if (pc) gravarPcUrl(pc);
+    const api = String(hash.get("api") || busca.get("api") || "").trim();
+    if (api) gravarApiUrl(decodeURIComponent(api));
     const sala = String(hash.get("sala") || busca.get("sala") || "").trim();
     const salaBase = String(hash.get("salabase") || busca.get("salabase") || "").trim();
     if (sala) gravarSala({ id: sala, base: salaBase ? decodeURIComponent(salaBase) : "https://jsonblob.com/api/jsonBlob" });
     const g = String(hash.get("g") || busca.get("g") || "").trim();
     if (g) localStorage.setItem(KEYS.gemini, g);
-    if (g || pc || sala) {
+    if (g || pc || sala || api) {
       history.replaceState({}, "", `${location.pathname}${location.search}`.replace(/[?&]g=[^&]*/g, "").replace(/\?$/, "") || "./");
     }
     return Boolean(g);
@@ -398,7 +416,7 @@ async function garantirChaveGuardada() {
 
 function urlFicheiro(rel) {
   if (!rel) return "";
-  return `api/ficheiro?p=${encodeURIComponent(rel)}`;
+  return apiUrl(`api/ficheiro?p=${encodeURIComponent(rel)}`);
 }
 
 function blobUrl(chave, blob) {
@@ -765,11 +783,11 @@ async function enviarAnuncioAoPc(ficha) {
   try {
     const pacote = await fichaParaEnvio(ficha);
     if (pacote.foto) {
-      const r = await fetchTempo("api/anuncio", {
+      const r = await fetchTempo(apiUrl("api/anuncio"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(pacote),
-      }, 12000);
+      }, 30000);
       const j = await r.json().catch(() => ({}));
       if (r.ok && j.ok !== false) via = "servidor";
     }
@@ -1260,14 +1278,22 @@ async function aprovarLocal(id) {
 }
 
 async function detetarModo() {
+  apiBase = "";
   try {
-    const res = await fetchTempo("api/estado", { cache: "no-store" }, 2500);
-    if (!res.ok) return "telemovel";
-    const data = await res.json();
-    return data?.ok ? "servidor" : "telemovel";
-  } catch (e) {
-    return "telemovel";
+    const res = await fetchTempo("api/estado", { cache: "no-store" }, 2000);
+    if (res.ok && (await res.json())?.ok) return "servidor";
+  } catch (e) {}
+  const remoto = lerApiUrl();
+  if (/^https:\/\//i.test(remoto)) {
+    try {
+      const res = await fetchTempo(`${remoto}/api/estado`, { cache: "no-store" }, 8000);
+      if (res.ok && (await res.json())?.ok) {
+        apiBase = remoto;
+        return "servidor";
+      }
+    } catch (e) {}
   }
+  return "telemovel";
 }
 
 function fundirLocalNoServidor(data, local) {
@@ -1284,7 +1310,7 @@ async function lerEstado() {
   const local = await estadoTelemovel();
   if (modo !== "servidor") return local;
   try {
-    const res = await fetchTempo("api/estado", { cache: "no-store" }, 4000);
+    const res = await fetchTempo(apiUrl("api/estado"), { cache: "no-store" }, 8000);
     if (!res.ok) return local;
     return fundirLocalNoServidor(await res.json(), local);
   } catch (e) {
@@ -1803,26 +1829,26 @@ document.getElementById("ligar-telemovel")?.addEventListener("click", async () =
       estadoTexto.textContent = "Não há chave Gemini para enviar. Grava-a em Chaves no computador.";
       return;
     }
-    let lan = "";
-    try {
-      const info = await fetchTempo("api/pc-info", { cache: "no-store" }, 2500).then((r) => r.json());
-      lan = String(info.url || "").replace(/\/$/, "");
-      if (lan) gravarPcUrl(lan);
-    } catch (e) {}
-    if (!lerSala()) {
-      estadoTexto.textContent = "A criar a sala partilhada...";
-      await criarSala();
+    let tunel = "";
+    const inicio = Date.now();
+    estadoTexto.textContent = "A abrir a ligação segura para o telemóvel...";
+    while (Date.now() - inicio < 45000) {
+      try {
+        const info = await fetchTempo("api/pc-info", { cache: "no-store" }, 2500).then((r) => r.json());
+        if (info.url) gravarPcUrl(info.url);
+        tunel = String(info.tunel || "").replace(/\/$/, "");
+        if (/^https:\/\//i.test(tunel)) break;
+      } catch (e) {}
+      await new Promise((r) => setTimeout(r, 1000));
     }
-    const sala = lerSala();
-    const lanOk = lan && !/127\.0\.0\.1|localhost/i.test(lan);
-    const salaQs = sala?.id ? `&sala=${encodeURIComponent(sala.id)}` : "";
-    const url = lanOk
-      ? `${lan}/#g=${encodeURIComponent(chave)}${salaQs}`
-      : `${PAGINA_TELEMOVEL}#g=${encodeURIComponent(chave)}${salaQs}`;
+    if (!tunel) {
+      estadoTexto.textContent = "Ainda não há ligação segura. Deixa o site das fotos aberto neste PC e tenta outra vez.";
+      return;
+    }
+    gravarApiUrl(tunel);
+    const url = `${PAGINA_TELEMOVEL}#g=${encodeURIComponent(chave)}&api=${encodeURIComponent(tunel)}`;
     await navigator.clipboard.writeText(url);
-    estadoTexto.textContent = lanOk
-      ? "Ligação copiada. No telemóvel, mesmo Wi-Fi, abre essa ligação — é o mesmo sítio que o PC."
-      : "Ligação copiada. Abre-a no telemóvel e deixa esta página aberta no PC.";
+    estadoTexto.textContent = "Ligação copiada. Abre-a no telemóvel: as fotos passam a aparecer neste PC.";
   } catch (e) {
     estadoTexto.textContent = String(e.message || e);
   }
@@ -1871,7 +1897,7 @@ processar.addEventListener("click", async () => {
   estadoTexto.textContent = "A começar o processamento...";
   try {
     if (modo === "servidor") {
-      await fetch("api/opcoes", {
+      await fetch(apiUrl("api/opcoes"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1879,7 +1905,7 @@ processar.addEventListener("click", async () => {
           tamanho: lerTamanho(),
         }),
       }).catch(() => {});
-      const res = await fetch("api/processar", { method: "POST" });
+      const res = await fetch(apiUrl("api/processar"), { method: "POST" });
       const corpo = await res.json().catch(() => ({}));
       if (!res.ok || corpo.ok === false) {
         estadoTexto.textContent = corpo.erro || "Não consegui começar.";
@@ -2025,7 +2051,7 @@ lista.addEventListener("click", async (e) => {
     try {
       apagadosSala.add(String(cartaoEl.dataset.id));
       try {
-        await fetchTempo("api/apagar", {
+        await fetchTempo(apiUrl("api/apagar"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ id: cartaoEl.dataset.id }),
@@ -2043,7 +2069,7 @@ lista.addEventListener("click", async (e) => {
     botao.disabled = true;
     try {
       if (modo === "servidor") {
-        const res = await fetch("api/aprovar", {
+        const res = await fetch(apiUrl("api/aprovar"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ id: cartaoEl.dataset.id }),
@@ -2168,7 +2194,7 @@ async function blobsExtras(ficha) {
 async function aplicarCorrecao(id, pedido) {
   if (!pedido) throw new Error("Escreve o que o Gemini deve corrigir.");
   if (modo === "servidor") {
-    const res = await fetch("api/corrigir", {
+    const res = await fetch(apiUrl("api/corrigir"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id, pedido, corrigir_defeitos: lerModoDefeitos() === "corrigir" }),
@@ -2197,7 +2223,7 @@ document.querySelectorAll("input[name=modo-defeitos]").forEach((el) => {
   el.addEventListener("change", async () => {
     gravarModoDefeitos(el.value);
     if (modo === "servidor") {
-      fetch("api/opcoes", {
+      fetch(apiUrl("api/opcoes"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ corrigir_defeitos: el.value === "corrigir" }),
@@ -2235,9 +2261,9 @@ async function arranque() {
     document.getElementById("tamanho-anuncio").value = tamGuardado;
   }
   pingBotVinted().catch(() => {});
-  document.getElementById("ajuda-entrada").textContent = modo === "servidor" || lerSala()
-    ? "Novo anúncio → tira a sequência → escolhe o fundo. O telemóvel e o PC mostram o mesmo anúncio."
-    : "No PC clica Enviar chave ao telemóvel e abre essa ligação no telemóvel (mesmo Wi-Fi).";
+  document.getElementById("ajuda-entrada").textContent = modo === "servidor"
+    ? "Novo anúncio → tira a sequência → escolhe o fundo. Telemóvel e PC mostram o mesmo anúncio."
+    : "No PC clica Enviar chave ao telemóvel e abre essa ligação aqui.";
   if (!lerChaves().gemini) {
     estadoTexto.textContent = "Falta a chave Gemini. No PC clica Enviar chave ao telemóvel e abre a ligação aqui.";
   }
@@ -2250,7 +2276,7 @@ async function arranque() {
   setInterval(() => {
     if (aCorrerLocal || aEnviar || aMandarVinted || aAtualizar) return;
     atualizar();
-  }, 4000);
+  }, 2500);
   setInterval(() => {
     if (aCorrerLocal || aSincronizar || aEnviar) return;
     sincronizarSala();

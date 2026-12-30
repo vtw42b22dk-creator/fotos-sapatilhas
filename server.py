@@ -13,10 +13,12 @@ import os
 import re
 import shutil
 import socket
+import subprocess
 import threading
 import time
 import traceback
 import urllib.parse
+import urllib.request
 from datetime import datetime, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -321,6 +323,61 @@ def ip_lan() -> str:
         if ip_privado(ip) and not str(ip).startswith("127."):
             return ip
     return "127.0.0.1"
+
+
+TUNEL = {"url": ""}
+
+
+def garantir_cloudflared() -> Path | None:
+    exe = RAIZ / "cloudflared.exe"
+    if exe.exists() and exe.stat().st_size > 1_000_000:
+        return exe
+    url = "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe"
+    print("A descarregar o túnel seguro para o telemóvel...")
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "fotos-sapatilhas"})
+        with urllib.request.urlopen(req, timeout=180) as r, open(exe, "wb") as f:
+            shutil.copyfileobj(r, f)
+        return exe
+    except Exception as e:
+        print(f"Não descarreguei o túnel: {e}")
+        if exe.exists():
+            try:
+                exe.unlink()
+            except Exception:
+                pass
+        return None
+
+
+def arrancar_tunel() -> None:
+    exe = garantir_cloudflared()
+    if not exe:
+        print("Sem túnel seguro: o telemóvel no site oficial não consegue gravar neste PC.")
+        return
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        proc = subprocess.Popen(
+            [str(exe), "tunnel", "--url", f"http://127.0.0.1:{PORTA}", "--no-autoupdate"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=flags,
+        )
+    except Exception as e:
+        print(f"Não arranquei o túnel: {e}")
+        return
+    for linha in proc.stdout:
+        texto = (linha or "").strip()
+        if texto:
+            print(texto)
+        m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", texto, re.I)
+        if m:
+            TUNEL["url"] = m.group(0)
+            print(f"Ligação segura do telemóvel: {TUNEL['url']}")
+            print("No PC clica Enviar chave ao telemóvel e abre a ligação copiada no telemóvel.")
+            break
 
 
 def _bytes_de_b64(dados) -> bytes:
@@ -1315,11 +1372,13 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if parsed.path == "/api/pc-info":
             ip = ip_lan()
+            tunel = str(TUNEL.get("url") or "").strip()
             self._json(200, {
                 "ok": True,
                 "lan": ip,
                 "porta": PORTA,
                 "url": f"http://{ip}:{PORTA}/",
+                "tunel": tunel,
             })
             return
         if parsed.path == "/api/anuncios":
@@ -1499,12 +1558,13 @@ def main() -> None:
     if not REGISTO.exists():
         gravar_registo({"ficheiros": {}})
     lan = ip_lan()
+    threading.Thread(target=arrancar_tunel, daemon=True).start()
     servidor = ThreadingHTTPServer(("0.0.0.0", PORTA), Handler)
     print(f"Site das fotos: http://127.0.0.1:{PORTA}")
     print(f"No telemóvel (mesmo Wi-Fi): http://{lan}:{PORTA}")
     print("Pastas dentro do site: entrada/, saida/, saida/revisao/, processadas/")
     print("Deixa esta janela aberta enquanto usas o site.")
-    print("Se o telemóvel não abrir, permite a porta 8765 no firewall do Windows.")
+    print("Depois clica Enviar chave ao telemóvel: o telemóvel grava os anúncios neste PC.")
     try:
         servidor.serve_forever()
     except KeyboardInterrupt:
