@@ -1,8 +1,13 @@
 {
- "atualizado": "2026-12-30T20:24:31.443Z",
+ "atualizado": "2026-12-30T20:24:38.020Z",
+ "confianca": 0.95,
+ "cor_en": "Beige Pink",
+ "cor_pt": "bege e rosa",
  "criado": "2026-12-30T20:24:26.881Z",
  "custo": "",
- "estado": "rever",
+ "defeitos": [],
+ "estado": "pronta",
+ "estado_geral": "excelente estado, quase novas",
  "extras": [
   "88d03549cac8042cf50a24e8b4290d5c909a1358",
   "d4d2632b0a858aa043a601d84e950bb03cd48d18",
@@ -11,17 +16,19 @@
   "ab0d56d2787ccf5eda252cc3ed38a4f1ce76471d",
   "3390f1748428b6eb994097262b49390440e68574"
  ],
- "ia": {
-  "estado": "a_correr",
-  "dev": "u9jfqhxr",
-  "quando": "2026-12-30T20:24:26.896Z",
-  "analisar": true
- },
- "ia_usd": 0.0002985,
+ "foto": "4fb5b6e6cdeeb65d3e231eadc945fc2c5f174189",
+ "ia": null,
+ "ia_usd": 0.0681855,
  "id": "1798662266881-udmpa",
+ "leveza": "super",
+ "marca": "Hoka",
+ "modelo_provavel": "Clifton 9",
  "modo": "copiar",
+ "motivos": [],
  "original": "17c024ea9c812024551b90ac6bb9802cb685e297",
  "preco": "",
+ "sola_pt": "bege",
  "tamanho": "38,5",
- "tipo": "anuncio"
+ "tipo": "anuncio",
+ "tipo_en": "Running Shoes"
 }
