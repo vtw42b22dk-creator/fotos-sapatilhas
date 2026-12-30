@@ -15,7 +15,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@600;700;800;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=24">
+  <link rel="stylesheet" href="styles.css?v=25">
 </head>
 <body>
   <div class="fundo" aria-hidden="true"><i></i><i></i><i></i></div>
@@ -25,7 +25,7 @@
       <div>
         <h1>Martim Bot Pro</h1>
         <p class="slogan"><span class="ponto-vivo"></span><span id="olho">Fotos das sapatilhas</span></p>
-        <p class="sub">No PC: Enviar chave ao telemóvel. No telemóvel: abre essa ligação. As fotos ficam iguais.</p>
+        <p class="sub">No PC clica Enviar chave ao telemóvel. No telemóvel, no mesmo Wi-Fi, abre o QR — não o site antigo do GitHub.</p>
       </div>
     </div>
     <div class="selos" id="selos"></div>
@@ -133,6 +133,19 @@
     </form>
   </dialog>
 
+  <dialog class="dialogo" id="dialogo-ligar">
+    <h2>Ver no computador</h2>
+    <p class="meta">O telemóvel tem de estar no mesmo Wi-Fi que este PC. Abre o QR ou cola a ligação — não uses o ícone antigo do site oficial.</p>
+    <div class="caixa-ligar">
+      <img id="qr-ligar" alt="QR para o telemóvel" width="220" height="220">
+      <p class="url-ligar" id="url-ligar"></p>
+    </div>
+    <div class="menu-coluna">
+      <button type="button" class="btn principal" id="copiar-ligar">Copiar ligação</button>
+      <button type="button" class="btn ghost" id="fechar-ligar">Fechar</button>
+    </div>
+  </dialog>
+
   <dialog class="dialogo" id="dialogo-chaves">
     <form method="dialog" id="form-chaves">
       <h2>Chave Gemini</h2>
@@ -147,6 +160,6 @@
     </form>
   </dialog>
 
-  <script src="app.js?v=24" charset="utf-8"></script>
+  <script src="app.js?v=25" charset="utf-8"></script>
 </body>
 </html>

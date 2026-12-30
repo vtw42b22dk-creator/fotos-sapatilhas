@@ -1,15 +1,17 @@
 FOTOS DAS SAPATILHAS
 ====================
 
-No telemóvel (já publicado):
-https://vtw42b22dk-creator.github.io/fotos-sapatilhas/
+Para o telemóvel e o computador mostrarem os MESMOS anúncios:
 
-1. Abre o link no Safari ou Chrome
-2. Cola a chave Gemini (fica só no telemóvel)
-3. Novo anúncio → indica o tamanho (obrigatório)
-4. Tira a foto ou escolhe da galeria (só a primeira vai para o fundo)
-5. Copia o título e a descrição, ou no Chrome do PC "Copiar para a Vinted"
-6. Se a foto não ficou bem, "Corrigir foto" e escreve o que o Gemini deve mudar
+1. No PC deixa aberto http://127.0.0.1:8765
+2. Clica "Enviar chave ao telemóvel" — aparece um QR
+3. No telemóvel, no MESMO Wi-Fi, abre o QR (não abras o site antigo do GitHub)
+4. Tira as fotos e trata o anúncio nesse ecrã
+5. No PC, em Prontas, aparece o mesmo anúncio → Copiar para a Vinted
+
+O site oficial https://vtw42b22dk-creator.github.io/fotos-sapatilhas/
+fica só no telemóvel. As fotos desse sítio NÃO passam para o PC.
+Tens de abrir o endereço do PC (o QR).
 
 Título e descrição seguem sempre este formato:
   New Balance FuelCell Rebel v5 Running Shoes Beige Brown
@@ -20,7 +22,7 @@ No computador:
 2. O site abre em http://127.0.0.1:8765
 3. Indica o tamanho, larga as fotos originais no site
 4. Escolhe copiar ou corrigir defeitos
-5. Só a primeira foto é tratada com o fundo
+5. Só a foto que escolheres é tratada com o fundo
 
 O canto do ecrã mostra o gasto da Gemini (hoje e total).
 

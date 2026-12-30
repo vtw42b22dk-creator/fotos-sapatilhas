@@ -274,6 +274,8 @@ let rascunhoFotos = [];
 let aAdicionarExtra = false;
 let aAtualizar = false;
 let aSincronizar = false;
+let aEnviarPc = false;
+let urlLigar = "";
 let salaLigada = false;
 let apagadosSala = new Set();
 let aRepetirPrincipal = false;
@@ -782,7 +784,9 @@ async function enviarAnuncioAoPc(ficha) {
   let via = "";
   try {
     const pacote = await fichaParaEnvio(ficha);
-    if (pacote.foto) {
+    if (!pacote.foto) {
+      acrescentarMsgLocal("Não havia foto para enviar ao PC.");
+    } else {
       const r = await fetchTempo(apiUrl("api/anuncio"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -790,8 +794,11 @@ async function enviarAnuncioAoPc(ficha) {
       }, 30000);
       const j = await r.json().catch(() => ({}));
       if (r.ok && j.ok !== false) via = "servidor";
+      else acrescentarMsgLocal(`O PC recusou o anúncio (${r.status}).`);
     }
-  } catch (e) {}
+  } catch (e) {
+    acrescentarMsgLocal(`Não enviei ao PC: ${e.message || e}`);
+  }
   try {
     if (lerSala()) {
       await sincronizarSala();
@@ -799,6 +806,30 @@ async function enviarAnuncioAoPc(ficha) {
     }
   } catch (e) {}
   return via;
+}
+
+async function enviarPendentesAoPc() {
+  if (modo !== "servidor" || aEnviarPc) return;
+  aEnviarPc = true;
+  try {
+    let fichas = [];
+    try { fichas = await idbTodos("fichas"); } catch (e) { return; }
+    if (!fichas.length) return;
+    let ids = new Set();
+    try {
+      const data = await fetchTempo(apiUrl("api/estado"), { cache: "no-store" }, 8000).then((r) => r.json());
+      ids = new Set([...(data.prontas || []), ...(data.revisao || [])].map((f) => String(f.id)));
+    } catch (e) {
+      return;
+    }
+    for (const f of fichas) {
+      if (!f?.id || ids.has(String(f.id)) || !f.fotoBlob) continue;
+      const via = await enviarAnuncioAoPc(f);
+      if (via) ids.add(String(f.id));
+    }
+  } finally {
+    aEnviarPc = false;
+  }
 }
 
 function fichaDePacote(p) {
@@ -1255,14 +1286,20 @@ async function processarFotosAgora(lista) {
     }
     aCorrerLocal = false;
     pintar(data);
-    estadoTexto.textContent = motivos.length
-      ? "Anúncio gerado — ficou para reveres."
-      : "Anúncio pronto. Já podes copiar para a Vinted.";
     barra.hidden = false;
     barraFill.style.width = "100%";
-    enviarAnuncioAoPc(ficha).then((via) => {
-      if (via) acrescentarMsgLocal("Anúncio igual no telemóvel e no PC.");
-    }).catch(() => {});
+    estadoTexto.textContent = "A enviar o anúncio para o computador...";
+    const via = await enviarAnuncioAoPc(ficha);
+    if (via) {
+      estadoTexto.textContent = motivos.length
+        ? "Anúncio no telemóvel e no PC — ficou para reveres."
+        : "Anúncio no telemóvel e no PC. No computador clica Copiar para a Vinted.";
+      acrescentarMsgLocal("Anúncio igual no telemóvel e no PC.");
+    } else if (modo === "servidor") {
+      estadoTexto.textContent = "Anúncio tratado, mas não gravou no PC. Toca em Mandar para o PC.";
+    } else {
+      estadoTexto.textContent = "Anúncio só neste telemóvel. No PC clica Enviar chave ao telemóvel e abre o QR no mesmo Wi-Fi.";
+    }
   } finally {
     aCorrerLocal = false;
   }
@@ -1435,7 +1472,7 @@ function cartao(ficha, rever) {
           <button type="button" class="btn pequeno" data-acao="copiar-descricao">Copiar descrição</button>
           <button type="button" class="btn pequeno" data-acao="guardar-foto">Guardar foto</button>
           <button type="button" class="btn pequeno principal" data-acao="mandar-vinted">Copiar para a Vinted</button>
-          ${modo === "servidor" ? "" : `<button type="button" class="btn pequeno" data-acao="mandar-pc">Mandar para o PC</button>`}
+          ${eTelemovel() ? `<button type="button" class="btn pequeno" data-acao="mandar-pc">Mandar para o PC</button>` : ""}
           <button type="button" class="btn pequeno" data-acao="corrigir">Corrigir foto</button>
           <button type="button" class="btn pequeno" data-acao="repetir">Repetir fotos</button>
           ${rever ? `<button type="button" class="btn pequeno" data-acao="aprovar">Aprovar</button>` : ""}
@@ -1456,7 +1493,7 @@ function pintarLista(data) {
   const itens = aba === "revisao" ? (data.revisao || []) : (data.prontas || []);
   lista.innerHTML = itens.length
     ? itens.map((f) => cartao(f, aba === "revisao")).join("")
-    : `<p class="vazio">${aba === "revisao" ? "Nada à espera de revisão." : "Ainda não há fotos prontas."}</p>`;
+    : `<p class="vazio">${aba === "revisao" ? "Nada à espera de revisão." : (eTelemovel() ? "Ainda não há fotos prontas." : "Ainda não há fotos do telemóvel. Clica Enviar chave ao telemóvel e abre o QR no mesmo Wi-Fi.")}</p>`;
   lista.querySelectorAll(".cartao").forEach((el) => {
     const ficha = itens.find((f) => f.id === el.dataset.id);
     const a = ficha?.analise || {};
@@ -1829,29 +1866,32 @@ document.getElementById("ligar-telemovel")?.addEventListener("click", async () =
       estadoTexto.textContent = "Não há chave Gemini para enviar. Grava-a em Chaves no computador.";
       return;
     }
-    let tunel = "";
-    const inicio = Date.now();
-    estadoTexto.textContent = "A abrir a ligação segura para o telemóvel...";
-    while (Date.now() - inicio < 45000) {
-      try {
-        const info = await fetchTempo("api/pc-info", { cache: "no-store" }, 2500).then((r) => r.json());
-        if (info.url) gravarPcUrl(info.url);
-        tunel = String(info.tunel || "").replace(/\/$/, "");
-        if (/^https:\/\//i.test(tunel)) break;
-      } catch (e) {}
-      await new Promise((r) => setTimeout(r, 1000));
-    }
-    if (!tunel) {
-      estadoTexto.textContent = "Ainda não há ligação segura. Deixa o site das fotos aberto neste PC e tenta outra vez.";
+    const info = await fetchTempo("api/pc-info", { cache: "no-store" }, 4000).then((r) => r.json()).catch(() => ({}));
+    const lan = String(info.url || "").replace(/\/$/, "");
+    if (!lan) {
+      estadoTexto.textContent = "Não apanhei o endereço deste PC. Deixa o site das fotos aberto em http://127.0.0.1:8765.";
       return;
     }
-    gravarApiUrl(tunel);
-    const url = `${PAGINA_TELEMOVEL}#g=${encodeURIComponent(chave)}&api=${encodeURIComponent(tunel)}`;
-    await navigator.clipboard.writeText(url);
-    estadoTexto.textContent = "Ligação copiada. Abre-a no telemóvel: as fotos passam a aparecer neste PC.";
+    gravarPcUrl(lan);
+    urlLigar = `${lan}/#g=${encodeURIComponent(chave)}`;
+    const qr = document.getElementById("qr-ligar");
+    const txt = document.getElementById("url-ligar");
+    if (qr) qr.src = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&margin=8&data=${encodeURIComponent(urlLigar)}`;
+    if (txt) txt.textContent = urlLigar;
+    await navigator.clipboard.writeText(urlLigar).catch(() => {});
+    document.getElementById("dialogo-ligar")?.showModal();
+    estadoTexto.textContent = "Ligação copiada. No telemóvel, mesmo Wi-Fi, abre o QR — não o site antigo do GitHub.";
   } catch (e) {
     estadoTexto.textContent = String(e.message || e);
   }
+});
+document.getElementById("copiar-ligar")?.addEventListener("click", async () => {
+  if (!urlLigar) return;
+  await navigator.clipboard.writeText(urlLigar).catch(() => {});
+  estadoTexto.textContent = "Ligação copiada.";
+});
+document.getElementById("fechar-ligar")?.addEventListener("click", () => {
+  document.getElementById("dialogo-ligar")?.close();
 });
 document.getElementById("fechar-chaves").addEventListener("click", () => dialogoChaves.close());
 formChaves.addEventListener("submit", (e) => {
@@ -1976,7 +2016,7 @@ lista.addEventListener("click", async (e) => {
       botao.textContent = via ? "No PC" : "Mandar para o PC";
       estadoTexto.textContent = via
         ? "As fotos estão neste computador. No PC, copia para a Vinted."
-        : "Não cheguei ao PC. Mesmo Wi-Fi, site local aberto, e permite a janela nova.";
+        : "Não cheguei ao PC. Abre no telemóvel o QR de Enviar chave (mesmo Wi-Fi).";
     } catch (err) {
       botao.disabled = false;
       botao.textContent = "Mandar para o PC";
@@ -2261,22 +2301,35 @@ async function arranque() {
     document.getElementById("tamanho-anuncio").value = tamGuardado;
   }
   pingBotVinted().catch(() => {});
+  if (eTelemovel()) document.getElementById("ligar-telemovel")?.setAttribute("hidden", "");
   document.getElementById("ajuda-entrada").textContent = modo === "servidor"
     ? "Novo anúncio → tira a sequência → escolhe o fundo. Telemóvel e PC mostram o mesmo anúncio."
-    : "No PC clica Enviar chave ao telemóvel e abre essa ligação aqui.";
+    : "No PC clica Enviar chave ao telemóvel e abre o QR neste telemóvel, no mesmo Wi-Fi. Não uses o site antigo do GitHub.";
   if (!lerChaves().gemini) {
-    estadoTexto.textContent = "Falta a chave Gemini. No PC clica Enviar chave ao telemóvel e abre a ligação aqui.";
+    estadoTexto.textContent = "Falta a chave Gemini. No PC clica Enviar chave ao telemóvel e abre o QR aqui.";
+  }
+  if (!eTelemovel() && modo === "servidor") {
+    fetchTempo("api/pc-info", { cache: "no-store" }, 4000).then(async (r) => {
+      const info = await r.json();
+      const sub = document.querySelector(".sub");
+      if (sub && info.url) sub.textContent = `Telemóvel no mesmo Wi-Fi: ${info.url}  ·  ou Enviar chave ao telemóvel (QR).`;
+    }).catch(() => {});
   }
   if (location.protocol === "https:" && "serviceWorker" in navigator) {
     navigator.serviceWorker.register("sw.js").catch(() => {});
   }
   atualizar().catch(() => {});
+  enviarPendentesAoPc().catch(() => {});
   sincronizarSala().catch(() => {});
   if (!eTelemovel() && !lerSala()) criarSala().catch(() => {});
   setInterval(() => {
     if (aCorrerLocal || aEnviar || aMandarVinted || aAtualizar) return;
     atualizar();
   }, 2500);
+  setInterval(() => {
+    if (aCorrerLocal || aEnviar || aMandarVinted) return;
+    enviarPendentesAoPc().catch(() => {});
+  }, 12000);
   setInterval(() => {
     if (aCorrerLocal || aSincronizar || aEnviar) return;
     sincronizarSala();
