@@ -60,6 +60,7 @@ Insert a silver metal spring shoe tree in each sneaker so they stand plump, not 
 Tuck every lace inside the shoes.
 Remove hands, arms, people, hangers, beds, walls from image 1, text and watermarks.
 If both shoes are visible in image 1, show both sitting like image 3. If only one is clearly visible, show that one in the front-shoe position of image 3, still with the shoe tree and laces tucked in.
+ALWAYS, in every mode: gently smooth photographic rumples, waves and crumpled-looking fabric on the sneakers so the photo looks tidy and the uppers sit naturally (well stuffed, not wavy or crushed). This is a light photo tidy-up only. Do not reshape the pair. Do not change colors, materials, logos or model. Do not invent damage. Do not make radical edits.
 Photorealistic product photo. Portrait 3:4. No text overlay.`;
 
 const PRECOS_USD = {
@@ -125,8 +126,8 @@ function montarTextos(analise, tamanho) {
 
 function promptCena({ corrigirDefeitos, pedido, temFotoAtual } = {}) {
   let extra = corrigirDefeitos
-    ? "\n\nDefect policy: RETOUCH the sneakers. Remove scuffs, stains, dirt, creases and visible defects so they look clean and listing-ready. Keep the exact model, colors, logos and shape. Do not invent a different pair."
-    : "\n\nDefect policy: COPY WEAR EXACTLY. Keep all stains, scuffs, creases, dirt and defects from image 1. Do not clean, beautify or retouch the sneakers.";
+    ? "\n\nDefect policy: RETOUCH real wear. Remove scuffs, stains, dirt, scratches, marks and visible defects so they look clean and listing-ready. Still only light edits: keep the exact model, colors, logos and shape. Do not invent a different pair. Do not restyle the shoes."
+    : "\n\nDefect policy: COPY WEAR EXACTLY. Keep all stains, scuffs, scratches, dirt, holes and real defects from image 1. Do not clean, beautify or retouch those defects. The only allowed tidy-up is smoothing photographic rumples/waves/crumpled fabric as described above — not removing wear.";
   if (temFotoAtual) {
     extra += "\n\nImage 4 is the current listing photo. Apply the user correction to it. Keep the same table, plant, wall, camera, shoe trees and tucked laces unless the user asks otherwise.";
   }
