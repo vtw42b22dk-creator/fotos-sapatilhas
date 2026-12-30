@@ -6,6 +6,7 @@ const KEYS = {
   gastos: "fotos_sapatilhas_gastos_v1",
   tamanho: "fotos_sapatilhas_tamanho",
   pc: "fotos_sapatilhas_pc",
+  sala: "fotos_sapatilhas_sala",
 };
 
 const MODELOS_GEMINI = [
@@ -268,9 +269,11 @@ let modo = "telemovel";
 let botVinted = false;
 let corrigirId = "";
 let rascunhoFotos = [];
-let janelaPc = null;
-let anunciosPcEm = 0;
 let aAdicionarExtra = false;
+let aAtualizar = false;
+let aSincronizar = false;
+let salaLigada = false;
+let apagadosSala = new Set();
 let aRepetirPrincipal = false;
 let pickModo = "novo";
 let principalIndex = 0;
@@ -304,56 +307,30 @@ function lerPcUrl() {
   return String(localStorage.getItem(KEYS.pc) || "").trim().replace(/\/$/, "");
 }
 
-function hostPortaDe(url) {
+function lerSala() {
   try {
-    const u = new URL(url.includes("://") ? url : `http://${url}`);
-    const porto = u.port || (u.protocol === "https:" ? "443" : "80");
-    return `${u.hostname}:${porto}`;
+    const v = String(localStorage.getItem(KEYS.sala) || "").trim();
+    if (!v) return null;
+    if (v.startsWith("{")) return JSON.parse(v);
+    return { id: v, base: "https://jsonblob.com/api/jsonBlob" };
   } catch (e) {
-    return "";
+    return null;
   }
 }
 
-function estouNesteUrl(url) {
-  const a = hostPortaDe(url);
-  const porto = location.port || (location.protocol === "https:" ? "443" : "80");
-  return Boolean(a) && a === `${location.hostname}:${porto}`;
+function gravarSala(sala) {
+  if (!sala?.id) return;
+  localStorage.setItem(KEYS.sala, JSON.stringify({ id: String(sala.id), base: String(sala.base || "https://jsonblob.com/api/jsonBlob") }));
 }
 
-function pcDoTelemovel(url) {
+async function fetchTempo(url, opts = {}, ms = 8000) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), ms);
   try {
-    const host = new URL(url.includes("://") ? url : `http://${url}`).hostname;
-    return Boolean(host) && !/^(127\.0\.0\.1|localhost)$/i.test(host);
-  } catch (e) {
-    return false;
+    return await fetch(url, { ...opts, signal: ctrl.signal });
+  } finally {
+    clearTimeout(t);
   }
-}
-
-function hashChave() {
-  const g = lerChaves().gemini;
-  return g ? `#g=${encodeURIComponent(g)}` : "";
-}
-
-async function irParaSitioPartilhado() {
-  if (/(?:^|[?&])solo=1(?:&|$)/.test(location.search)) return false;
-  const hash = hashChave();
-  if (!eTelemovel()) {
-    try {
-      const info = await mensagemBot("FOTOS_SAPATILHAS_PC_INFO", {}, 2000);
-      const local = `http://127.0.0.1:${info.porta || 8765}`;
-      if (info?.ok && !estouNesteUrl(local)) {
-        if (info.url) gravarPcUrl(info.url);
-        location.replace(`${local}/${hash}`);
-        return true;
-      }
-    } catch (e) {}
-  }
-  const pc = lerPcUrl();
-  if (pc && pcDoTelemovel(pc) && !estouNesteUrl(pc)) {
-    location.replace(`${pc.replace(/\/$/, "")}/${hash}`);
-    return true;
-  }
-  return false;
 }
 
 function importarChaveDaLigacao() {
@@ -362,9 +339,12 @@ function importarChaveDaLigacao() {
     const busca = new URLSearchParams(location.search);
     const pc = String(hash.get("pc") || busca.get("pc") || "").trim();
     if (pc) gravarPcUrl(pc);
+    const sala = String(hash.get("sala") || busca.get("sala") || "").trim();
+    const salaBase = String(hash.get("salabase") || busca.get("salabase") || "").trim();
+    if (sala) gravarSala({ id: sala, base: salaBase ? decodeURIComponent(salaBase) : "https://jsonblob.com/api/jsonBlob" });
     const g = String(hash.get("g") || busca.get("g") || "").trim();
     if (g) localStorage.setItem(KEYS.gemini, g);
-    if (g || pc) {
+    if (g || pc || sala) {
       history.replaceState({}, "", `${location.pathname}${location.search}`.replace(/[?&]g=[^&]*/g, "").replace(/\?$/, "") || "./");
     }
     return Boolean(g);
@@ -449,7 +429,7 @@ function abrirDB() {
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error || new Error("O browser recusou a memória local."));
     req.onblocked = () => reject(new Error("Fecha as outras abas deste site e tenta outra vez."));
-  }), 8000, "A memória do browser não respondeu. Fecha as outras abas deste site.");
+  }), 3500, "A memória do browser não respondeu. Fecha as outras abas deste site.");
 }
 
 async function idbTodos(store) {
@@ -460,7 +440,7 @@ async function idbTodos(store) {
     req.onsuccess = () => resolve(req.result || []);
     req.onerror = () => reject(req.error);
     tx.onabort = () => reject(tx.error || new Error("Não li a memória local."));
-  }), 12000, "Não consegui ler os anúncios gravados.");
+  }), 4000, "Não consegui ler os anúncios gravados.");
 }
 
 async function idbGet(store, id) {
@@ -482,7 +462,7 @@ async function idbPut(store, value) {
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error || tx.error);
     tx.onabort = () => reject(tx.error || new Error("Não gravei no browser."));
-  }), 15000, "Não consegui gravar no browser. O anúncio mesmo assim aparece em baixo.");
+  }), 6000, "Não consegui gravar no browser. O anúncio mesmo assim aparece em baixo.");
 }
 
 async function idbDelete(store, id) {
@@ -654,73 +634,153 @@ async function fichaParaEnvio(ficha) {
   };
 }
 
-function abrirJanelaPc() {
-  const pc = lerPcUrl();
-  if (!pc) return null;
-  try {
-    janelaPc = window.open(`${pc}/receber.html`, "fotos-sapatilhas-pc");
-  } catch (e) {
-    janelaPc = null;
-  }
-  return janelaPc && !janelaPc.closed ? janelaPc : null;
+const SALA_BASES = [
+  "https://jsonblob.com/api/jsonBlob",
+  "https://api.jsonblob.com",
+];
+
+function salaUrl(sala) {
+  return `${String(sala.base).replace(/\/$/, "")}/${encodeURIComponent(sala.id)}`;
 }
 
-function prepararEnvioPc() {
-  if (janelaPc && !janelaPc.closed) return janelaPc;
-  if (location.protocol === "https:" && lerPcUrl()) return abrirJanelaPc();
+function idDaRespostaSala(r, base) {
+  const header = r.headers.get("X-JsonBlob-Id") || "";
+  if (header) return { id: header, base };
+  const loc = r.headers.get("Location") || "";
+  const id = loc.split("/").filter(Boolean).pop() || "";
+  if (!id) return null;
+  const baseUsada = loc.startsWith("http") ? loc.replace(/\/[^/]+$/, "") : base;
+  return { id, base: baseUsada };
+}
+
+async function criarSala() {
+  const corpo = JSON.stringify({ v: 1, anuncios: [], apagados: [] });
+  for (const base of SALA_BASES) {
+    try {
+      const url = /api\.jsonblob\.com$/i.test(base.replace(/\/$/, "")) ? "https://api.jsonblob.com/" : base.replace(/\/$/, "");
+      const r = await fetchTempo(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: corpo,
+      }, 8000);
+      if (!r.ok) continue;
+      const sala = idDaRespostaSala(r, base);
+      if (sala?.id) {
+        gravarSala(sala);
+        salaLigada = true;
+        return sala;
+      }
+    } catch (e) {}
+  }
   return null;
 }
 
-function enviarViaJanela(pacote, timeoutMs = 25000) {
-  return new Promise((resolve, reject) => {
-    const w = (janelaPc && !janelaPc.closed) ? janelaPc : abrirJanelaPc();
-    if (!w) {
-      reject(new Error("Permite a janela do PC (mesmo Wi-Fi e o site local aberto neste computador)."));
+async function fichaParaSala(ficha) {
+  return {
+    id: ficha.id,
+    processado_em: ficha.processado_em,
+    precisa_revisao: Boolean(ficha.precisa_revisao),
+    motivos_revisao: ficha.motivos_revisao || [],
+    analise: ficha.analise || {},
+    ficheiro_original: ficha.ficheiro_original,
+    fonte_foto: ficha.fonte_foto,
+    custo_usd: ficha.custo_usd || 0,
+    foto: await jpegB64(ficha.fotoBlob, 900),
+    extras: await Promise.all((ficha.extrasBlobs || []).slice(0, 6).map((b) => jpegB64(b, 720))),
+  };
+}
+
+async function sincronizarSala() {
+  const sala = lerSala();
+  if (!sala?.id || aSincronizar) return;
+  aSincronizar = true;
+  try {
+    const r = await fetchTempo(salaUrl(sala), { headers: { Accept: "application/json" }, cache: "no-store" }, 10000);
+    if (r.status === 404) {
+      localStorage.removeItem(KEYS.sala);
+      salaLigada = false;
       return;
     }
-    const t = setTimeout(() => {
-      window.removeEventListener("message", onMsg);
-      reject(new Error("O computador não recebeu. Confirma o Wi-Fi e deixa o site das fotos aberto no PC."));
-    }, timeoutMs);
-    function onMsg(ev) {
-      const d = ev.data || {};
-      if (d.type === "PC_PRONTO") {
-        try { w.postMessage({ type: "ANUNCIO_PC", ficha: pacote }, "*"); } catch (e) {}
-      }
-      if (d.type === "ANUNCIO_PC_OK") {
-        clearTimeout(t);
-        window.removeEventListener("message", onMsg);
-        try { if (!w.closed) w.close(); } catch (e) {}
-        janelaPc = null;
-        if (d.ok) resolve("janela");
-        else reject(new Error(d.error || "O PC recusou o anúncio."));
+    if (!r.ok) {
+      salaLigada = false;
+      return;
+    }
+    const remoto = await r.json().catch(() => ({}));
+    salaLigada = true;
+    const remotos = Array.isArray(remoto.anuncios) ? remoto.anuncios : [];
+    const apagados = new Set([...(remoto.apagados || []), ...apagadosSala].map(String));
+    apagadosSala = apagados;
+    let locais = [];
+    try { locais = await idbTodos("fichas"); } catch (e) { locais = []; }
+    const porId = new Map();
+    for (const f of locais) {
+      if (f?.id && !apagados.has(String(f.id))) porId.set(String(f.id), f);
+    }
+    let mudouLocal = false;
+    for (const p of remotos) {
+      const ident = String(p.id || "");
+      if (!ident || apagados.has(ident)) continue;
+      const ja = porId.get(ident);
+      if (ja && String(ja.processado_em || "") >= String(p.processado_em || "")) continue;
+      const ficha = fichaDePacote({ ...p, foto_b64: p.foto, extras_b64: p.extras });
+      if (!ficha.fotoBlob) continue;
+      try { await idbPut("fichas", ficha); } catch (e) {}
+      porId.set(ident, ficha);
+      mudouLocal = true;
+    }
+    for (const idAp of apagados) {
+      if (porId.has(idAp)) {
+        try { await idbDelete("fichas", idAp); } catch (e) {}
+        porId.delete(idAp);
+        mudouLocal = true;
       }
     }
-    window.addEventListener("message", onMsg);
-    try { w.postMessage({ type: "ANUNCIO_PC", ficha: pacote }, "*"); } catch (e) {}
-  });
+    if (mudouLocal && !aCorrerLocal && !aMandarVinted && !aEnviar) {
+      try { pintar(await estadoTelemovel()); } catch (e) {}
+    }
+    const precisaPush = [...porId.values()].some((f) => {
+      const rmt = remotos.find((x) => String(x.id) === String(f.id));
+      return !rmt || String(f.processado_em || "") > String(rmt.processado_em || "");
+    }) || [...apagados].some((x) => !(remoto.apagados || []).map(String).includes(x));
+    if (!precisaPush) return;
+    const ordenados = [...porId.values()].sort((a, b) => String(b.processado_em).localeCompare(String(a.processado_em))).slice(0, 8);
+    const anuncios = [];
+    for (const f of ordenados) {
+      try { anuncios.push(await fichaParaSala(f)); } catch (e) {}
+    }
+    await fetchTempo(salaUrl(sala), {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ v: 1, anuncios, apagados: [...apagados].slice(-80) }),
+    }, 15000);
+  } catch (e) {
+    salaLigada = false;
+  } finally {
+    aSincronizar = false;
+  }
 }
 
 async function enviarAnuncioAoPc(ficha) {
-  const pacote = await fichaParaEnvio(ficha);
-  if (!pacote.foto) throw new Error("Não há foto tratada para enviar ao PC.");
+  let via = "";
   try {
-    const r = await fetch("api/anuncio", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(pacote),
-    });
-    const j = await r.json().catch(() => ({}));
-    if (r.ok && j.ok !== false) return "servidor";
+    const pacote = await fichaParaEnvio(ficha);
+    if (pacote.foto) {
+      const r = await fetchTempo("api/anuncio", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(pacote),
+      }, 12000);
+      const j = await r.json().catch(() => ({}));
+      if (r.ok && j.ok !== false) via = "servidor";
+    }
   } catch (e) {}
-  if (botVinted && !eTelemovel()) {
-    try {
-      const viaBot = await mensagemBot("FOTOS_SAPATILHAS_GRAVAR_PC", { ficha: pacote }, 20000);
-      if (viaBot?.ok) return "extensao";
-    } catch (e) {}
-  }
-  if (lerPcUrl()) return enviarViaJanela(pacote);
-  return "";
+  try {
+    if (lerSala()) {
+      await sincronizarSala();
+      via = via || "sala";
+    }
+  } catch (e) {}
+  return via;
 }
 
 function fichaDePacote(p) {
@@ -747,70 +807,6 @@ function fichaDePacote(p) {
     processado_em: p.processado_em,
     origem: p.origem || "telemovel",
   };
-}
-
-async function hidratarAnuncioRemoto(resumo) {
-  if (resumo?.foto_b64 || resumo?.foto) return fichaDePacote(resumo);
-  try {
-    const r = await fetch(`api/anuncio?id=${encodeURIComponent(resumo.id)}`, { cache: "no-store" });
-    if (r.ok) {
-      const j = await r.json();
-      if (j.ok && j.ficha) return fichaDePacote(j.ficha);
-    }
-  } catch (e) {}
-  try {
-    const d = await mensagemBot("FOTOS_SAPATILHAS_ANUNCIO_PC", { id: resumo.id }, 20000);
-    if (d?.ficha) return fichaDePacote(d.ficha);
-  } catch (e) {}
-  return fichaDePacote(resumo);
-}
-
-async function puxarResumosPc() {
-  if (Date.now() - anunciosPcEm < 6000) return null;
-  try {
-    const r = await fetch("api/anuncios", { cache: "no-store" });
-    if (r.ok) {
-      const j = await r.json();
-      if (j.ok && Array.isArray(j.anuncios)) {
-        anunciosPcEm = Date.now();
-        return j.anuncios;
-      }
-    }
-  } catch (e) {}
-  if (botVinted && !eTelemovel()) {
-    try {
-      const d = await mensagemBot("FOTOS_SAPATILHAS_LISTAR_PC", {}, 5000);
-      if (Array.isArray(d.anuncios)) {
-        anunciosPcEm = Date.now();
-        return d.anuncios;
-      }
-    } catch (e) {}
-  }
-  anunciosPcEm = Date.now();
-  return [];
-}
-
-async function fundirAnunciosPc(data) {
-  const remotos = await puxarResumosPc();
-  if (!remotos || !remotos.length) return data;
-  const ids = new Set([...(data.prontas || []), ...(data.revisao || [])].map((f) => String(f.id)));
-  for (const resumo of remotos) {
-    const ident = String(resumo.id || "");
-    if (!ident || ids.has(ident)) continue;
-    let ficha = null;
-    try {
-      ficha = await hidratarAnuncioRemoto(resumo);
-    } catch (e) {
-      continue;
-    }
-    if (!ficha?.fotoBlob && !ficha?.foto_final) continue;
-    ids.add(ident);
-    try { await idbPut("fichas", ficha); } catch (e) {}
-    if (ficha.precisa_revisao) data.revisao = [ficha, ...(data.revisao || [])];
-    else data.prontas = [ficha, ...(data.prontas || [])];
-  }
-  data.total_processadas = (data.prontas || []).length + (data.revisao || []).length;
-  return data;
 }
 
 async function fetchGemini(modelo, corpo, ms) {
@@ -854,7 +850,7 @@ async function analisarGemini(blob) {
   for (const modelo of MODELOS_GEMINI) {
     let res;
     try {
-      res = await fetchGemini(modelo, corpo, 90000);
+      res = await fetchGemini(modelo, corpo, 45000);
     } catch (e) {
       ultimo = String(e.message || e);
       continue;
@@ -916,7 +912,7 @@ async function gerarFotoCena(blob, opcoes = {}) {
   for (const modelo of MODELOS_GEMINI_IMAGEM) {
     let res;
     try {
-      res = await fetchGemini(modelo, corpo, 120000);
+      res = await fetchGemini(modelo, corpo, 60000);
     } catch (e) {
       ultimoErro = String(e.message || e);
       continue;
@@ -996,17 +992,10 @@ function vazioEstado() {
 
 async function estadoTelemovel() {
   const c = lerChaves();
-  const fila = await idbTodos("fila");
-  const fichas = (await idbTodos("fichas")).sort((a, b) => String(b.processado_em).localeCompare(String(a.processado_em)));
   const data = vazioEstado();
   data.sandbox = c.sandbox;
   data.tem_gemini = Boolean(c.gemini);
   data.tem_photoroom = Boolean(c.photoroom);
-  data.entrada = fila.map((f) => f.nome);
-  data.entradaItens = fila;
-  data.prontas = fichas.filter((f) => !f.precisa_revisao);
-  data.revisao = fichas.filter((f) => f.precisa_revisao);
-  data.total_processadas = fichas.length;
   data.gastos = lerGastos();
   data.bot_vinted = botVinted;
   data.modo_defeitos = lerModoDefeitos();
@@ -1016,9 +1005,20 @@ async function estadoTelemovel() {
     feitos: (ultimo?.estado || {}).feitos || 0,
     total: (ultimo?.estado || {}).total || 0,
     mensagens: (ultimo?.estado || {}).mensagens || [],
-    erro: (!c.gemini) ? "Abre Chaves e cola a chave Gemini (só neste telemóvel)." : "",
+    erro: (!c.gemini) ? "Falta a chave Gemini. No PC clica Enviar chave ao telemóvel." : "",
   };
-  return fundirAnunciosPc(data);
+  try {
+    const fila = await idbTodos("fila");
+    const fichas = (await idbTodos("fichas")).sort((a, b) => String(b.processado_em).localeCompare(String(a.processado_em)));
+    data.entrada = fila.map((f) => f.nome);
+    data.entradaItens = fila;
+    data.prontas = fichas.filter((f) => !f.precisa_revisao);
+    data.revisao = fichas.filter((f) => f.precisa_revisao);
+    data.total_processadas = fichas.length;
+  } catch (e) {
+    if (ultimo) return { ...ultimo, estado: data.estado };
+  }
+  return data;
 }
 
 async function guardarFila(ficheiros) {
@@ -1213,22 +1213,20 @@ async function processarFotosAgora(lista) {
       processado_em: agoraIso(),
     };
     try {
+      ficha.fotoBlob = await paraJpeg(ficha.fotoBlob, 1200, 0.8);
+      if (ficha.originalBlob) ficha.originalBlob = await paraJpeg(ficha.originalBlob, 900, 0.72);
+      ficha.extrasBlobs = await Promise.all((ficha.extrasBlobs || []).map((b) => paraJpeg(b, 900, 0.72)));
+    } catch (e) {}
+    try {
       await idbPut("fichas", ficha);
     } catch (e) {
       acrescentarMsgLocal(`Anúncio gerado; não gravei no browser: ${e.message}`);
-    }
-    try {
-      const via = await enviarAnuncioAoPc(ficha);
-      if (via) acrescentarMsgLocal("Anúncio igual no telemóvel e no PC.");
-      else acrescentarMsgLocal("Anúncio pronto aqui. Abre no telemóvel a ligação Enviar chave ao telemóvel para os dois ficarem iguais.");
-    } catch (e) {
-      acrescentarMsgLocal(`Não enviei ao PC: ${e.message || e}`);
     }
     aba = motivos.length ? "revisao" : "prontas";
     abas.querySelectorAll(".aba").forEach((b) => b.classList.toggle("ativa", b.dataset.aba === aba));
     let data;
     try {
-      data = await lerEstado();
+      data = await estadoTelemovel();
     } catch (e) {
       data = vazioEstado();
     }
@@ -1244,6 +1242,9 @@ async function processarFotosAgora(lista) {
       : "Anúncio pronto. Já podes copiar para a Vinted.";
     barra.hidden = false;
     barraFill.style.width = "100%";
+    enviarAnuncioAoPc(ficha).then((via) => {
+      if (via) acrescentarMsgLocal("Anúncio igual no telemóvel e no PC.");
+    }).catch(() => {});
   } finally {
     aCorrerLocal = false;
   }
@@ -1260,7 +1261,7 @@ async function aprovarLocal(id) {
 
 async function detetarModo() {
   try {
-    const res = await fetch("api/estado", { cache: "no-store" });
+    const res = await fetchTempo("api/estado", { cache: "no-store" }, 2500);
     if (!res.ok) return "telemovel";
     const data = await res.json();
     return data?.ok ? "servidor" : "telemovel";
@@ -1269,26 +1270,40 @@ async function detetarModo() {
   }
 }
 
-async function lerEstado() {
-  if (modo === "servidor") {
-    const res = await fetch("api/estado", { cache: "no-store" });
-    if (!res.ok) throw new Error("O site não respondeu.");
-    return res.json();
+function fundirLocalNoServidor(data, local) {
+  const ids = new Set([...(data.prontas || []), ...(data.revisao || [])].map((f) => String(f.id)));
+  for (const f of [...(local.prontas || []), ...(local.revisao || [])]) {
+    if (!f?.id || ids.has(String(f.id))) continue;
+    if (f.precisa_revisao) data.revisao = [f, ...(data.revisao || [])];
+    else data.prontas = [f, ...(data.prontas || [])];
   }
-  return estadoTelemovel();
+  return data;
+}
+
+async function lerEstado() {
+  const local = await estadoTelemovel();
+  if (modo !== "servidor") return local;
+  try {
+    const res = await fetchTempo("api/estado", { cache: "no-store" }, 4000);
+    if (!res.ok) return local;
+    return fundirLocalNoServidor(await res.json(), local);
+  } catch (e) {
+    return local;
+  }
 }
 
 function pintar(data) {
   ultimo = data;
   const estado = data.estado || {};
   const aCorrer = Boolean(estado.a_correr);
-  olho.textContent = modo === "servidor"
+  const juntos = modo === "servidor" || salaLigada;
+  olho.textContent = juntos
     ? (eTelemovel() ? "Fotos · iguais no PC" : "Fotos · iguais no telemóvel")
     : "Fotos das sapatilhas";
 
   const gastos = data.gastos || lerGastos();
   selos.innerHTML = [
-    modo === "servidor"
+    juntos
       ? `<span class="selo ok"><span class="luz"></span>Telemóvel e PC juntos</span>`
       : `<span class="selo aviso"><span class="luz"></span>Telemóvel e PC separados</span>`,
     data.tem_gemini ? `<span class="selo ok"><span class="luz"></span>Gemini ligado</span>` : `<span class="selo aviso"><span class="luz"></span>Falta Gemini</span>`,
@@ -1427,10 +1442,14 @@ function pintarLista(data) {
 }
 
 async function atualizar() {
+  if (aAtualizar || aCorrerLocal || aEnviar || aMandarVinted) return;
+  aAtualizar = true;
   try {
     pintar(await lerEstado());
   } catch (e) {
-    estadoTexto.textContent = "Não consegui falar com o site.";
+    if (!ultimo) estadoTexto.textContent = "Não consegui falar com o site.";
+  } finally {
+    aAtualizar = false;
   }
 }
 
@@ -1516,7 +1535,6 @@ async function enviarFicheiros(ficheiros) {
   }
   aEnviar = false;
   pintarRascunho();
-  await atualizar();
 }
 
 function preencherChaves() {
@@ -1701,7 +1719,6 @@ async function enviarRascunho() {
   limparUrlsEscolha();
   fecharDialogosFotos();
   pintarRascunho();
-  prepararEnvioPc();
   await enviarFicheiros(lista);
 }
 
@@ -1788,17 +1805,24 @@ document.getElementById("ligar-telemovel")?.addEventListener("click", async () =
     }
     let lan = "";
     try {
-      const info = await fetch("api/pc-info", { cache: "no-store" }).then((r) => r.json());
+      const info = await fetchTempo("api/pc-info", { cache: "no-store" }, 2500).then((r) => r.json());
       lan = String(info.url || "").replace(/\/$/, "");
       if (lan) gravarPcUrl(lan);
     } catch (e) {}
+    if (!lerSala()) {
+      estadoTexto.textContent = "A criar a sala partilhada...";
+      await criarSala();
+    }
+    const sala = lerSala();
     const lanOk = lan && !/127\.0\.0\.1|localhost/i.test(lan);
-    const pcPart = lanOk ? lan.replace(/^https?:\/\//, "") : "";
-    const url = `${PAGINA_TELEMOVEL}#g=${encodeURIComponent(chave)}${pcPart ? `&pc=${encodeURIComponent(pcPart)}` : ""}`;
+    const salaQs = sala?.id ? `&sala=${encodeURIComponent(sala.id)}` : "";
+    const url = lanOk
+      ? `${lan}/#g=${encodeURIComponent(chave)}${salaQs}`
+      : `${PAGINA_TELEMOVEL}#g=${encodeURIComponent(chave)}${salaQs}`;
     await navigator.clipboard.writeText(url);
     estadoTexto.textContent = lanOk
-      ? "Ligação copiada. Abre-a no telemóvel (mesmo Wi-Fi): os dois passam a ver os mesmos anúncios."
-      : "Ligação copiada. Abre-a no telemóvel. Deixa o site das fotos aberto neste PC.";
+      ? "Ligação copiada. No telemóvel, mesmo Wi-Fi, abre essa ligação — é o mesmo sítio que o PC."
+      : "Ligação copiada. Abre-a no telemóvel e deixa esta página aberta no PC.";
   } catch (e) {
     estadoTexto.textContent = String(e.message || e);
   }
@@ -1909,7 +1933,6 @@ lista.addEventListener("click", async (e) => {
     botao.disabled = true;
     botao.textContent = "A enviar...";
     try {
-      prepararEnvioPc();
       let ficha = [...(ultimo?.prontas || []), ...(ultimo?.revisao || [])].find((f) => f.id === cartaoEl.dataset.id);
       if (modo === "telemovel") {
         ficha = (await idbGet("fichas", cartaoEl.dataset.id)) || ficha;
@@ -2000,14 +2023,16 @@ lista.addEventListener("click", async (e) => {
   if (botao.dataset.acao === "apagar") {
     if (!confirm("Apagar este par nos dois lados?")) return;
     try {
+      apagadosSala.add(String(cartaoEl.dataset.id));
       try {
-        await fetch("api/apagar", {
+        await fetchTempo("api/apagar", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ id: cartaoEl.dataset.id }),
-        });
+        }, 4000);
       } catch (e) {}
       try { await idbDelete("fichas", cartaoEl.dataset.id); } catch (e) {}
+      sincronizarSala().catch(() => {});
       await atualizar();
     } catch (err) {
       estadoTexto.textContent = String(err.message || err);
@@ -2165,7 +2190,7 @@ async function aplicarCorrecao(id, pedido) {
   ficha.ultimo_pedido = pedido;
   ficha.processado_em = agoraIso();
   await idbPut("fichas", ficha);
-  try { await enviarAnuncioAoPc(ficha); } catch (e) {}
+  enviarAnuncioAoPc(ficha).catch(() => {});
 }
 
 document.querySelectorAll("input[name=modo-defeitos]").forEach((el) => {
@@ -2200,8 +2225,8 @@ formCorrigir.addEventListener("submit", async (e) => {
 
 async function arranque() {
   importarChaveDaLigacao();
-  await garantirChaveGuardada();
-  if (await irParaSitioPartilhado()) return;
+  try { pintar(vazioEstado()); } catch (e) {}
+  await garantirChaveGuardada().catch(() => {});
   modo = await detetarModo();
   const radio = document.querySelector(`input[name=modo-defeitos][value="${lerModoDefeitos()}"]`);
   if (radio) radio.checked = true;
@@ -2209,22 +2234,28 @@ async function arranque() {
   if (tamGuardado && document.getElementById("tamanho-anuncio")) {
     document.getElementById("tamanho-anuncio").value = tamGuardado;
   }
-  await pingBotVinted();
-  document.getElementById("ajuda-entrada").textContent = modo === "servidor"
+  pingBotVinted().catch(() => {});
+  document.getElementById("ajuda-entrada").textContent = modo === "servidor" || lerSala()
     ? "Novo anúncio → tira a sequência → escolhe o fundo. O telemóvel e o PC mostram o mesmo anúncio."
-    : "No PC clica Enviar chave ao telemóvel e abre a ligação aqui, para os dois ficarem iguais.";
+    : "No PC clica Enviar chave ao telemóvel e abre essa ligação no telemóvel (mesmo Wi-Fi).";
   if (!lerChaves().gemini) {
-    estadoTexto.textContent = "Falta a chave Gemini. No computador, carrega em Enviar chave ao telemóvel e abre a ligação aqui uma vez.";
+    estadoTexto.textContent = "Falta a chave Gemini. No PC clica Enviar chave ao telemóvel e abre a ligação aqui.";
   }
   if (location.protocol === "https:" && "serviceWorker" in navigator) {
     navigator.serviceWorker.register("sw.js").catch(() => {});
   }
-  await atualizar();
+  atualizar().catch(() => {});
+  sincronizarSala().catch(() => {});
+  if (!eTelemovel() && !lerSala()) criarSala().catch(() => {});
   setInterval(() => {
-    if (aCorrerLocal || aEnviar || aMandarVinted) return;
+    if (aCorrerLocal || aEnviar || aMandarVinted || aAtualizar) return;
     atualizar();
-  }, 2000);
-  setInterval(pingBotVinted, 8000);
+  }, 4000);
+  setInterval(() => {
+    if (aCorrerLocal || aSincronizar || aEnviar) return;
+    sincronizarSala();
+  }, 6000);
+  setInterval(() => { pingBotVinted().catch(() => {}); }, 10000);
 }
 
 arranque();

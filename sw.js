@@ -1,4 +1,4 @@
-const CACHE = "fotos-sapatilhas-v22";
+const CACHE = "fotos-sapatilhas-v23";
 const FICHEIROS = [
   "./",
   "./index.html",
@@ -9,6 +9,19 @@ const FICHEIROS = [
   "./icon.png",
   "./manifest.webmanifest",
 ];
+
+function fetchComTempo(pedido, ms) {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error("tempo")), ms);
+    fetch(pedido).then((r) => {
+      clearTimeout(t);
+      resolve(r);
+    }, (e) => {
+      clearTimeout(t);
+      reject(e);
+    });
+  });
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(FICHEIROS)));
@@ -28,10 +41,11 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== location.origin) return;
   if (event.request.method !== "GET") return;
+  if (url.pathname.includes("/api/")) return;
   const redePrimeiro = /\.(js|css|html)$/.test(url.pathname) || url.pathname.endsWith("/");
   if (redePrimeiro) {
     event.respondWith(
-      fetch(event.request).then((res) => {
+      fetchComTempo(event.request, 5000).then((res) => {
         const copia = res.clone();
         caches.open(CACHE).then((c) => c.put(event.request, copia));
         return res;
