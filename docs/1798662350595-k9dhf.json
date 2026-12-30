@@ -1,5 +1,5 @@
 {
- "atualizado": "2026-12-30T20:25:59.087Z",
+ "atualizado": "2026-12-30T20:25:44.329Z",
  "confianca": 0.9,
  "cor_en": "Blue White",
  "cor_pt": "azul",
@@ -39,5 +39,11 @@
  "tamanho": "40",
  "tipo": "anuncio",
  "tipo_en": "Running Shoes",
- "vintedRes": null
+ "vintedRes": {
+  "ok": true,
+  "faltam": [],
+  "erro": "",
+  "fotos": 7,
+  "quando": "2026-12-30T20:25:44.329Z"
+ }
 }
