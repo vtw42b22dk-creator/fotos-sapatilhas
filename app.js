@@ -2322,22 +2322,36 @@ lista.addEventListener("click", async (e) => {
 function mensagemBot(tipo, extra = {}, timeoutMs = 1500) {
   const reqId = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
+    let feito = false;
+    function limpar() {
+      document.removeEventListener("martim-fotos-ok", onOk);
       window.removeEventListener("message", onMsg);
-      reject(new Error("timeout"));
-    }, timeoutMs);
-    function onMsg(ev) {
-      if (ev.source !== window) return;
-      const d = ev.data || {};
-      if (d.reqId !== reqId) return;
-      if (d.type !== `${tipo}_OK`) return;
+    }
+    function concluir(d, erro) {
+      if (feito) return;
+      feito = true;
       clearTimeout(timer);
-      window.removeEventListener("message", onMsg);
-      if (d.ok === false) reject(new Error(d.error || "O bot recusou."));
+      limpar();
+      if (erro) reject(erro);
+      else if (d?.ok === false) reject(new Error(d.error || "O bot recusou."));
       else resolve(d);
     }
+    const timer = setTimeout(() => concluir(null, new Error("timeout")), timeoutMs);
+    function bate(d) {
+      if (!d || d.reqId !== reqId) return;
+      if (d.type !== `${tipo}_OK`) return;
+      concluir(d);
+    }
+    function onOk(ev) { bate(ev.detail || {}); }
+    function onMsg(ev) {
+      if (ev.source !== window) return;
+      bate(ev.data || {});
+    }
+    document.addEventListener("martim-fotos-ok", onOk);
     window.addEventListener("message", onMsg);
-    window.postMessage({ source: "fotos-sapatilhas", type, reqId, ...extra }, "*");
+    const pacote = { source: "fotos-sapatilhas", type, reqId, ...extra };
+    try { document.dispatchEvent(new CustomEvent("martim-fotos", { bubbles: true, detail: pacote })); } catch (e) {}
+    try { window.postMessage(pacote, "*"); } catch (e) {}
   });
 }
 
@@ -2360,39 +2374,49 @@ async function descarregarJpegs(fotos) {
 
 async function pingBotVinted() {
   try {
-    await mensagemBot("FOTOS_SAPATILHAS_PING", {}, 2500);
+    await mensagemBot("FOTOS_SAPATILHAS_PING", {}, 4000);
     botVinted = true;
     return true;
   } catch (e) {
-    botVinted = false;
-    return false;
+    botVinted = document.documentElement.hasAttribute("data-martim-bot");
+    return botVinted;
   }
+}
+
+async function esperarBotVinted() {
+  if (await pingBotVinted()) return true;
+  const fim = Date.now() + 4000;
+  while (Date.now() < fim) {
+    if (document.documentElement.hasAttribute("data-martim-bot") && await pingBotVinted()) return true;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  return pingBotVinted();
 }
 
 async function mandarParaVinted({ titulo, descricao, marca, tamanho, cor, foto, fotos }) {
   const lista = fotos || (foto ? [foto] : []);
-  const ligado = await pingBotVinted();
-  if (ligado && !eTelemovel()) {
-    estadoTexto.textContent = "A abrir a Vinted...";
-    try {
-      await mensagemBot("FOTOS_SAPATILHAS_ANUNCIO", {
-        titulo, descricao, marca, tamanho, cor, foto: lista[0], fotos: lista,
-      }, 30000);
-      return "aberto";
-    } catch (e) {
-      if (String(e.message) === "timeout") {
-        throw new Error("O bot viu o pedido mas não abriu a Vinted a tempo. Recarrega a extensão em chrome://extensions.");
-      }
-      throw e;
-    }
-  }
-  await navigator.clipboard.writeText(`${titulo}\n\n${descricao}`.trim()).catch(() => {});
-  await descarregarJpegs(lista);
   if (eTelemovel()) {
-    estadoTexto.textContent = "Copiei título e descrição e descarreguei as fotos. No Chrome do PC o bot cola na Vinted.";
+    await navigator.clipboard.writeText(`${titulo}\n\n${descricao}`.trim()).catch(() => {});
+    await descarregarJpegs(lista);
+    estadoTexto.textContent = "No telemóvel só dá para copiar o texto. Abre o mesmo anúncio no Chrome do PC e clica Copiar para a Vinted.";
     return "copiado";
   }
-  throw new Error("Copiei título e descrição e descarreguei as fotos. Recarrega a extensão em chrome://extensions (Vinted Bot Pro) e tenta outra vez neste Chrome.");
+  const ligado = await esperarBotVinted();
+  if (!ligado) {
+    throw new Error("O bot da Vinted não está neste Chrome. Abre chrome://extensions, recarrega «Vinted Bot Pro - M.G.» e clica outra vez Copiar para a Vinted neste site.");
+  }
+  estadoTexto.textContent = "A abrir a Vinted...";
+  try {
+    await mensagemBot("FOTOS_SAPATILHAS_ANUNCIO", {
+      titulo, descricao, marca, tamanho, cor, foto: lista[0], fotos: lista,
+    }, 60000);
+    return "aberto";
+  } catch (e) {
+    if (String(e.message) === "timeout") {
+      throw new Error("O bot viu o pedido mas não abriu a Vinted a tempo. Recarrega a extensão em chrome://extensions e tenta outra vez.");
+    }
+    throw e;
+  }
 }
 
 function fichaPorId(id) {
