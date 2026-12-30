@@ -304,6 +304,58 @@ function lerPcUrl() {
   return String(localStorage.getItem(KEYS.pc) || "").trim().replace(/\/$/, "");
 }
 
+function hostPortaDe(url) {
+  try {
+    const u = new URL(url.includes("://") ? url : `http://${url}`);
+    const porto = u.port || (u.protocol === "https:" ? "443" : "80");
+    return `${u.hostname}:${porto}`;
+  } catch (e) {
+    return "";
+  }
+}
+
+function estouNesteUrl(url) {
+  const a = hostPortaDe(url);
+  const porto = location.port || (location.protocol === "https:" ? "443" : "80");
+  return Boolean(a) && a === `${location.hostname}:${porto}`;
+}
+
+function pcDoTelemovel(url) {
+  try {
+    const host = new URL(url.includes("://") ? url : `http://${url}`).hostname;
+    return Boolean(host) && !/^(127\.0\.0\.1|localhost)$/i.test(host);
+  } catch (e) {
+    return false;
+  }
+}
+
+function hashChave() {
+  const g = lerChaves().gemini;
+  return g ? `#g=${encodeURIComponent(g)}` : "";
+}
+
+async function irParaSitioPartilhado() {
+  if (/(?:^|[?&])solo=1(?:&|$)/.test(location.search)) return false;
+  const hash = hashChave();
+  if (!eTelemovel()) {
+    try {
+      const info = await mensagemBot("FOTOS_SAPATILHAS_PC_INFO", {}, 2000);
+      const local = `http://127.0.0.1:${info.porta || 8765}`;
+      if (info?.ok && !estouNesteUrl(local)) {
+        if (info.url) gravarPcUrl(info.url);
+        location.replace(`${local}/${hash}`);
+        return true;
+      }
+    } catch (e) {}
+  }
+  const pc = lerPcUrl();
+  if (pc && pcDoTelemovel(pc) && !estouNesteUrl(pc)) {
+    location.replace(`${pc.replace(/\/$/, "")}/${hash}`);
+    return true;
+  }
+  return false;
+}
+
 function importarChaveDaLigacao() {
   try {
     const hash = new URLSearchParams(String(location.hash || "").replace(/^#/, ""));
@@ -966,8 +1018,7 @@ async function estadoTelemovel() {
     mensagens: (ultimo?.estado || {}).mensagens || [],
     erro: (!c.gemini) ? "Abre Chaves e cola a chave Gemini (só neste telemóvel)." : "",
   };
-  if (!eTelemovel()) return fundirAnunciosPc(data);
-  return data;
+  return fundirAnunciosPc(data);
 }
 
 async function guardarFila(ficheiros) {
@@ -1168,8 +1219,8 @@ async function processarFotosAgora(lista) {
     }
     try {
       const via = await enviarAnuncioAoPc(ficha);
-      if (via) acrescentarMsgLocal("As fotos já estão no PC para copiar para a Vinted.");
-      else if (eTelemovel()) acrescentarMsgLocal("Anúncio pronto neste telemóvel. Se não aparecer no PC, abre a ligação do Wi-Fi ou carrega em Mandar para o PC.");
+      if (via) acrescentarMsgLocal("Anúncio igual no telemóvel e no PC.");
+      else acrescentarMsgLocal("Anúncio pronto aqui. Abre no telemóvel a ligação Enviar chave ao telemóvel para os dois ficarem iguais.");
     } catch (e) {
       acrescentarMsgLocal(`Não enviei ao PC: ${e.message || e}`);
     }
@@ -1177,7 +1228,7 @@ async function processarFotosAgora(lista) {
     abas.querySelectorAll(".aba").forEach((b) => b.classList.toggle("ativa", b.dataset.aba === aba));
     let data;
     try {
-      data = await estadoTelemovel();
+      data = await lerEstado();
     } catch (e) {
       data = vazioEstado();
     }
@@ -1231,10 +1282,15 @@ function pintar(data) {
   ultimo = data;
   const estado = data.estado || {};
   const aCorrer = Boolean(estado.a_correr);
-  olho.textContent = modo === "servidor" ? "Fotos · no computador" : "Fotos das sapatilhas";
+  olho.textContent = modo === "servidor"
+    ? (eTelemovel() ? "Fotos · iguais no PC" : "Fotos · iguais no telemóvel")
+    : "Fotos das sapatilhas";
 
   const gastos = data.gastos || lerGastos();
   selos.innerHTML = [
+    modo === "servidor"
+      ? `<span class="selo ok"><span class="luz"></span>Telemóvel e PC juntos</span>`
+      : `<span class="selo aviso"><span class="luz"></span>Telemóvel e PC separados</span>`,
     data.tem_gemini ? `<span class="selo ok"><span class="luz"></span>Gemini ligado</span>` : `<span class="selo aviso"><span class="luz"></span>Falta Gemini</span>`,
     data.fundo ? `<span class="selo ok"><span class="luz"></span>Cena do exemplo</span>` : `<span class="selo aviso"><span class="luz"></span>Falta fundo ou exemplo</span>`,
     botVinted || data.bot_vinted ? `<span class="selo ok"><span class="luz"></span>Bot Vinted</span>` : `<span class="selo aviso"><span class="luz"></span>Bot Vinted ausente</span>`,
@@ -1338,7 +1394,7 @@ function cartao(ficha, rever) {
           <button type="button" class="btn pequeno" data-acao="copiar-descricao">Copiar descrição</button>
           <button type="button" class="btn pequeno" data-acao="guardar-foto">Guardar foto</button>
           <button type="button" class="btn pequeno principal" data-acao="mandar-vinted">Copiar para a Vinted</button>
-          <button type="button" class="btn pequeno" data-acao="mandar-pc">Mandar para o PC</button>
+          ${modo === "servidor" ? "" : `<button type="button" class="btn pequeno" data-acao="mandar-pc">Mandar para o PC</button>`}
           <button type="button" class="btn pequeno" data-acao="corrigir">Corrigir foto</button>
           <button type="button" class="btn pequeno" data-acao="repetir">Repetir fotos</button>
           ${rever ? `<button type="button" class="btn pequeno" data-acao="aprovar">Aprovar</button>` : ""}
@@ -1737,13 +1793,12 @@ document.getElementById("ligar-telemovel")?.addEventListener("click", async () =
       if (lan) gravarPcUrl(lan);
     } catch (e) {}
     const lanOk = lan && !/127\.0\.0\.1|localhost/i.test(lan);
-    const url = lanOk
-      ? `${lan}/#g=${encodeURIComponent(chave)}`
-      : `${PAGINA_TELEMOVEL}#g=${encodeURIComponent(chave)}${lan ? `&pc=${encodeURIComponent(lan.replace(/^https?:\/\//, ""))}` : ""}`;
+    const pcPart = lanOk ? lan.replace(/^https?:\/\//, "") : "";
+    const url = `${PAGINA_TELEMOVEL}#g=${encodeURIComponent(chave)}${pcPart ? `&pc=${encodeURIComponent(pcPart)}` : ""}`;
     await navigator.clipboard.writeText(url);
     estadoTexto.textContent = lanOk
-      ? "Ligação copiada. No telemóvel, mesmo Wi-Fi, abre essa ligação. As fotos ficam neste PC."
-      : "Ligação copiada. Abre-a no telemóvel. Se o PC não receber as fotos, usa o site local no mesmo Wi-Fi.";
+      ? "Ligação copiada. Abre-a no telemóvel (mesmo Wi-Fi): os dois passam a ver os mesmos anúncios."
+      : "Ligação copiada. Abre-a no telemóvel. Deixa o site das fotos aberto neste PC.";
   } catch (e) {
     estadoTexto.textContent = String(e.message || e);
   }
@@ -1943,9 +1998,16 @@ lista.addEventListener("click", async (e) => {
     return;
   }
   if (botao.dataset.acao === "apagar") {
-    if (!confirm("Apagar este par?")) return;
+    if (!confirm("Apagar este par nos dois lados?")) return;
     try {
-      if (modo === "telemovel") await idbDelete("fichas", cartaoEl.dataset.id);
+      try {
+        await fetch("api/apagar", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: cartaoEl.dataset.id }),
+        });
+      } catch (e) {}
+      try { await idbDelete("fichas", cartaoEl.dataset.id); } catch (e) {}
       await atualizar();
     } catch (err) {
       estadoTexto.textContent = String(err.message || err);
@@ -2103,6 +2165,7 @@ async function aplicarCorrecao(id, pedido) {
   ficha.ultimo_pedido = pedido;
   ficha.processado_em = agoraIso();
   await idbPut("fichas", ficha);
+  try { await enviarAnuncioAoPc(ficha); } catch (e) {}
 }
 
 document.querySelectorAll("input[name=modo-defeitos]").forEach((el) => {
@@ -2136,9 +2199,10 @@ formCorrigir.addEventListener("submit", async (e) => {
 });
 
 async function arranque() {
-  modo = await detetarModo();
   importarChaveDaLigacao();
   await garantirChaveGuardada();
+  if (await irParaSitioPartilhado()) return;
+  modo = await detetarModo();
   const radio = document.querySelector(`input[name=modo-defeitos][value="${lerModoDefeitos()}"]`);
   if (radio) radio.checked = true;
   const tamGuardado = localStorage.getItem(KEYS.tamanho) || "";
@@ -2146,15 +2210,14 @@ async function arranque() {
     document.getElementById("tamanho-anuncio").value = tamGuardado;
   }
   await pingBotVinted();
-  if (modo === "telemovel") {
-    document.getElementById("ajuda-entrada").textContent =
-      "Novo anúncio → tira uma sequência (tipo 7) → escolhes o fundo → tamanho. As mesmas fotos aparecem no PC para copiar para a Vinted.";
-    if (!lerChaves().gemini) {
-      estadoTexto.textContent = "Falta a chave Gemini. No computador, carrega em Enviar chave ao telemóvel e abre a ligação aqui uma vez.";
-    }
-    if (location.protocol === "https:" && "serviceWorker" in navigator) {
-      navigator.serviceWorker.register("sw.js").catch(() => {});
-    }
+  document.getElementById("ajuda-entrada").textContent = modo === "servidor"
+    ? "Novo anúncio → tira a sequência → escolhe o fundo. O telemóvel e o PC mostram o mesmo anúncio."
+    : "No PC clica Enviar chave ao telemóvel e abre a ligação aqui, para os dois ficarem iguais.";
+  if (!lerChaves().gemini) {
+    estadoTexto.textContent = "Falta a chave Gemini. No computador, carrega em Enviar chave ao telemóvel e abre a ligação aqui uma vez.";
+  }
+  if (location.protocol === "https:" && "serviceWorker" in navigator) {
+    navigator.serviceWorker.register("sw.js").catch(() => {});
   }
   await atualizar();
   setInterval(() => {

@@ -442,6 +442,23 @@ def achar_anuncio(ident: str) -> dict | None:
     return None
 
 
+def apagar_anuncio(ident: str) -> None:
+    ident = str(ident or "").strip()
+    if not ident:
+        raise RuntimeError("Falta o anúncio.")
+    pasta = ANUNCIOS / ident
+    if pasta.exists() and pasta.is_dir():
+        shutil.rmtree(pasta, ignore_errors=True)
+    registo = ler_registo()
+    ficheiros = registo.setdefault("ficheiros", {})
+    for chave, item in list(ficheiros.items()):
+        if str(item.get("id") or chave) == ident:
+            del ficheiros[chave]
+    gravar_registo(registo)
+    escrever_csv(registo)
+    acrescentar_msg("Apaguei um anúncio nos dois lados.")
+
+
 def ler_registo() -> dict:
     if not REGISTO.exists():
         return {"ficheiros": {}}
@@ -1373,6 +1390,11 @@ class Handler(SimpleHTTPRequestHandler):
                 dados = self._ler_json()
                 ficha = gravar_anuncio_remoto(dados)
                 self._json(200, {"ok": True, "ficha": ficha})
+                return
+            if parsed.path == "/api/apagar":
+                dados = self._ler_json()
+                apagar_anuncio(str(dados.get("id") or ""))
+                self._json(200, {"ok": True})
                 return
             self._json(404, {"ok": False, "erro": "Rota desconhecida."})
         except Exception as e:
