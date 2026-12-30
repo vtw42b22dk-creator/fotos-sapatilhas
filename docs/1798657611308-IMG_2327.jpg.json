@@ -1,0 +1,37 @@
+{
+ "atualizado": "2026-12-30T19:06:51.308Z",
+ "confianca": 0.95,
+ "cor_en": "Blue White",
+ "cor_pt": "azul",
+ "criado": "2026-12-30T19:06:51.308Z",
+ "defeitos": [
+  {
+   "zona": "toe box",
+   "tipo": "sujidade",
+   "gravidade": "baixa",
+   "descricao": "Pequenas manchas visíveis na zona frontal."
+  }
+ ],
+ "estado": "pronta",
+ "estado_geral": "Bom estado com sinais ligeiros de uso",
+ "extras": [
+  "6ee57e382e0c3221aa7644ac4a89e8c71dd921a6",
+  "395d1f8d1f485514e86d613fb05126c0dce6c7fa",
+  "3f9d14d45f44a68038886ac14bedd52fdb7b52fe",
+  "0fbc0ff8f7db19c59ad2a72a9370f7609777e5d6",
+  "c2fe5bba36274acb9685e53b9ab5bd093ccbc9a2",
+  "b2f2013606a7a9f5930d28a63a753ed4a977bbce"
+ ],
+ "foto": "66337625cdf63a8f6435fd4d0259e9481cbff046",
+ "ia_usd": 0.067887,
+ "id": "1798657611308-IMG_2327.jpg",
+ "leveza": "super",
+ "marca": "Hoka",
+ "modelo_provavel": "Clifton 9",
+ "motivos": [],
+ "original": "20c4c2945943c35aac5e1bd5db0f3bc4a95124ad",
+ "sola_pt": "branco",
+ "tamanho": "40",
+ "tipo": "anuncio",
+ "tipo_en": "Running Shoes"
+}

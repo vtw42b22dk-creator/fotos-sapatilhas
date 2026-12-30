@@ -1,0 +1,32 @@
+{
+ "atualizado": "2026-12-28T16:50:11.298Z",
+ "confianca": 0.9,
+ "cor_en": "Grey Orange",
+ "cor_pt": "",
+ "criado": "2026-12-28T16:50:11.298Z",
+ "defeitos": [
+  {
+   "zona": "sola",
+   "tipo": "sujidade",
+   "gravidade": "baixa",
+   "descricao": "Sola apresenta sujidade e marcas de uso normais"
+  }
+ ],
+ "descricao": "Sapatilhas Nike ZoomX em tom cinzento e laranja. Encontram-se em bom estado geral, com apenas algumas marcas normais de utilização na zona da sola. Ideais para corrida ou uso diário. Verifique as fotografias para mais detalhes.",
+ "estado": "pronta",
+ "estado_geral": "Bom estado com sinais de uso na sola",
+ "extras": [],
+ "foto": "294c91b489ee89f73cff4bcf8ca14e03a83dcee1",
+ "ia_usd": 0,
+ "id": "20261228T165011-fea0dac5-b0b2f71a.webp",
+ "leveza": "muito",
+ "marca": "Nike",
+ "modelo_provavel": "ZoomX Invincible Run",
+ "motivos": [],
+ "original": "",
+ "sola_pt": "",
+ "tamanho": "",
+ "tipo": "anuncio",
+ "tipo_en": "Running Shoes",
+ "titulo": "Grey / Orange Nike ZoomX Invincible Run"
+}

@@ -1,0 +1,33 @@
+{
+ "atualizado": "2026-12-29T17:12:40.258Z",
+ "confianca": 0.95,
+ "cor_en": "Grey Silver",
+ "cor_pt": "cinzento e prateado",
+ "criado": "2026-12-29T17:12:40.258Z",
+ "defeitos": [
+  {
+   "zona": "sola",
+   "tipo": "desgaste",
+   "gravidade": "baixa",
+   "descricao": "pequenos sinais de uso na sola"
+  }
+ ],
+ "estado": "pronta",
+ "estado_geral": "bom estado com ligeiras marcas de uso",
+ "extras": [
+  "b76c57652d30a513c00a74fbbdf1164aab38ff2d",
+  "39190de3299330071fdcf9855c3b18661a30215b"
+ ],
+ "foto": "594fb4c4cb8b2d5de50c6d57dfa2bda343a608fa",
+ "ia_usd": 0.067809,
+ "id": "1798564360258-6281e2eb---C-pia-2-.jpg",
+ "leveza": "muito",
+ "marca": "New Balance",
+ "modelo_provavel": "1906R",
+ "motivos": [],
+ "original": "c9a28b4d546f08a0dc94aa612592eb93bce46527",
+ "sola_pt": "cinzento",
+ "tamanho": "41",
+ "tipo": "anuncio",
+ "tipo_en": "Running Shoes"
+}
