@@ -269,7 +269,7 @@ def carregar_env() -> dict:
                 continue
             chave, valor = linha.split("=", 1)
             valores[chave.strip()] = valor.strip().strip('"').strip("'")
-    for chave in ("GEMINI_API_KEY", "PHOTOROOM_API_KEY", "PHOTOROOM_SANDBOX"):
+    for chave in ("GEMINI_API_KEY", "PHOTOROOM_API_KEY", "PHOTOROOM_SANDBOX", "GITHUB_TOKEN", "GH_TOKEN"):
         if os.environ.get(chave):
             valores[chave] = os.environ[chave]
     sandbox = str(valores.get("PHOTOROOM_SANDBOX", "0")).strip().lower() in {"1", "true", "sim", "sandbox"}
@@ -445,6 +445,7 @@ def gravar_anuncio_remoto(dados: dict) -> dict:
     escrever_csv(registo)
     titulo = analise.get("titulo_en") or ident
     acrescentar_msg(f"Recebi o anúncio do telemóvel: {titulo}")
+    threading.Thread(target=publicar_anuncio_git, args=(ficha,), daemon=True).start()
     return ficha
 
 
@@ -514,6 +515,232 @@ def apagar_anuncio(ident: str) -> None:
     gravar_registo(registo)
     escrever_csv(registo)
     acrescentar_msg("Apaguei um anúncio nos dois lados.")
+    threading.Thread(target=apagar_anuncio_git, args=(ident,), daemon=True).start()
+
+
+GIT_LOCK = threading.Lock()
+
+
+def pasta_repo_git() -> Path | None:
+    candidatos = [
+        RAIZ.parent / "fotos-sapatilhas-github",
+        RAIZ / "fotos-sapatilhas-github",
+    ]
+    if (RAIZ / ".git").is_dir() and (RAIZ / "index.html").is_file():
+        candidatos.insert(0, RAIZ)
+    for pasta in candidatos:
+        if (pasta / ".git").is_dir():
+            return pasta
+    return None
+
+
+def git_run(repo: Path, args: list[str], timeout: int = 90) -> subprocess.CompletedProcess:
+    env = os.environ.copy()
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    return subprocess.run(
+        ["git", "-C", str(repo), *args],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        env=env,
+    )
+
+
+def ler_indice_git(repo: Path) -> dict:
+    caminho = repo / "anuncios" / "indice.json"
+    if not caminho.is_file():
+        return {"v": 1, "anuncios": []}
+    try:
+        data = json.loads(caminho.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and isinstance(data.get("anuncios"), list):
+            return data
+    except Exception:
+        pass
+    return {"v": 1, "anuncios": []}
+
+
+def gravar_indice_git(repo: Path, indice: dict) -> None:
+    pasta = repo / "anuncios"
+    pasta.mkdir(parents=True, exist_ok=True)
+    indice["v"] = 1
+    indice["atualizado_em"] = agora_iso()
+    (pasta / "indice.json").write_text(json.dumps(indice, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def copiar_para_git(ficha: dict) -> Path | None:
+    repo = pasta_repo_git()
+    if not repo:
+        return None
+    ident = re.sub(r"[^a-zA-Z0-9._-]", "", str(ficha.get("id") or ""))
+    if not ident:
+        return None
+    destino = repo / "anuncios" / ident
+    destino.mkdir(parents=True, exist_ok=True)
+
+    def copia_rel(rel: str, nome: str) -> str:
+        src = caminho_seguro(str(rel or ""))
+        if not src or not src.is_file():
+            local = ANUNCIOS / ident / nome
+            src = local if local.is_file() else None
+        if not src:
+            return ""
+        shutil.copy2(src, destino / nome)
+        return f"anuncios/{ident}/{nome}"
+
+    foto = copia_rel(str(ficha.get("foto_final") or ""), "foto.jpg")
+    original = copia_rel(str(ficha.get("original_guardada") or ""), "original.jpg")
+    extras: list[str] = []
+    for i, rel in enumerate(ficha.get("extras_guardadas") or [], start=1):
+        p = copia_rel(str(rel), f"extra-{i}.jpg")
+        if p:
+            extras.append(p)
+    if not foto:
+        return None
+    analise = ficha.get("analise") if isinstance(ficha.get("analise"), dict) else {}
+    ficha_git = {
+        "id": ident,
+        "hash": ident,
+        "ficheiro_original": ficha.get("ficheiro_original") or "telemovel.jpg",
+        "foto_final": foto,
+        "original_guardada": original,
+        "extras_guardadas": extras,
+        "analise": analise,
+        "precisa_revisao": bool(ficha.get("precisa_revisao")),
+        "motivos_revisao": ficha.get("motivos_revisao") or [],
+        "pasta": ficha.get("pasta") or "saida",
+        "fonte_foto": ficha.get("fonte_foto") or "gemini",
+        "custo_usd": ficha.get("custo_usd") or 0,
+        "erros": ficha.get("erros") or [],
+        "processado_em": ficha.get("processado_em") or agora_iso(),
+        "origem": ficha.get("origem") or "pc",
+    }
+    (destino / "ficha.json").write_text(json.dumps(ficha_git, ensure_ascii=False, indent=2), encoding="utf-8")
+    indice = ler_indice_git(repo)
+    resto = [x for x in (indice.get("anuncios") or []) if str((x or {}).get("id")) != ident]
+    resto.insert(0, {
+        "id": ident,
+        "processado_em": ficha_git["processado_em"],
+        "precisa_revisao": ficha_git["precisa_revisao"],
+        "titulo_en": analise.get("titulo_en") or ident,
+    })
+    indice["anuncios"] = resto[:40]
+    gravar_indice_git(repo, indice)
+    return destino
+
+
+def git_publicar(mensagem: str) -> bool:
+    repo = pasta_repo_git()
+    if not repo:
+        return False
+    with GIT_LOCK:
+        git_run(repo, ["add", "anuncios"])
+        st = git_run(repo, ["status", "--porcelain", "anuncios"])
+        if not (st.stdout or "").strip():
+            return True
+        commit = git_run(repo, ["commit", "-m", mensagem])
+        texto = f"{commit.stdout or ''}{commit.stderr or ''}"
+        if commit.returncode != 0 and "nothing to commit" not in texto:
+            acrescentar_msg("Não consegui gravar os anúncios no GitHub.")
+            return False
+        git_run(repo, ["pull", "--rebase", "origin", "master"])
+        push = git_run(repo, ["push", "origin", "HEAD"])
+        if push.returncode != 0:
+            acrescentar_msg("Os anúncios ficaram neste PC; o envio para o GitHub falhou.")
+            return False
+        acrescentar_msg("Anúncios gravados no GitHub — iguais no telemóvel e no PC, em qualquer internet.")
+        return True
+
+
+def publicar_anuncio_git(ficha: dict) -> None:
+    try:
+        if not copiar_para_git(ficha):
+            return
+        analise = ficha.get("analise") if isinstance(ficha.get("analise"), dict) else {}
+        titulo = analise.get("titulo_en") or str(ficha.get("id") or "anuncio")
+        git_publicar(f"Anuncio {titulo}")
+    except Exception:
+        traceback.print_exc()
+
+
+def apagar_anuncio_git(ident: str) -> None:
+    repo = pasta_repo_git()
+    if not repo:
+        return
+    ident = re.sub(r"[^a-zA-Z0-9._-]", "", str(ident or ""))
+    if not ident:
+        return
+    try:
+        pasta = repo / "anuncios" / ident
+        if pasta.exists():
+            shutil.rmtree(pasta, ignore_errors=True)
+        indice = ler_indice_git(repo)
+        indice["anuncios"] = [x for x in (indice.get("anuncios") or []) if str((x or {}).get("id")) != ident]
+        gravar_indice_git(repo, indice)
+        git_publicar(f"Apagar anuncio {ident}")
+    except Exception:
+        traceback.print_exc()
+
+
+def importar_anuncios_git() -> None:
+    repo = pasta_repo_git()
+    if not repo:
+        return
+    with GIT_LOCK:
+        git_run(repo, ["pull", "--ff-only", "origin", "master"])
+    pasta = repo / "anuncios"
+    if not pasta.is_dir():
+        return
+    for item in pasta.iterdir():
+        if not item.is_dir():
+            continue
+        fj = item / "ficha.json"
+        foto = item / "foto.jpg"
+        if not fj.is_file() or not foto.is_file():
+            continue
+        try:
+            ficha_git = json.loads(fj.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        ident = re.sub(r"[^a-zA-Z0-9._-]", "", str(ficha_git.get("id") or item.name))
+        if not ident:
+            continue
+        destino = ANUNCIOS / ident
+        existente = destino / "ficha.json"
+        if existente.is_file():
+            try:
+                velha = json.loads(existente.read_text(encoding="utf-8"))
+                if str(velha.get("processado_em") or "") >= str(ficha_git.get("processado_em") or ""):
+                    continue
+            except Exception:
+                pass
+        destino.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(foto, destino / "foto.jpg")
+        orig = item / "original.jpg"
+        if orig.is_file():
+            shutil.copy2(orig, destino / "original.jpg")
+        extras = []
+        for extra in sorted(item.glob("extra-*.jpg")):
+            shutil.copy2(extra, destino / extra.name)
+            extras.append(str((destino / extra.name).relative_to(RAIZ)).replace("\\", "/"))
+        ficha = dict(ficha_git)
+        ficha["id"] = ident
+        ficha["foto_final"] = str((destino / "foto.jpg").relative_to(RAIZ)).replace("\\", "/")
+        ficha["original_guardada"] = str((destino / "original.jpg").relative_to(RAIZ)).replace("\\", "/") if orig.is_file() else ""
+        ficha["extras_guardadas"] = extras
+        (destino / "ficha.json").write_text(json.dumps(ficha, ensure_ascii=False, indent=2), encoding="utf-8")
+        registo = ler_registo()
+        registo.setdefault("ficheiros", {})[ident] = ficha
+        gravar_registo(registo)
+        acrescentar_msg(f"Recebi do GitHub o anúncio {(ficha.get('analise') or {}).get('titulo_en') or ident}.")
+
+
+def ciclo_git() -> None:
+    while True:
+        try:
+            importar_anuncios_git()
+        except Exception:
+            traceback.print_exc()
+        time.sleep(20)
 
 
 def ler_registo() -> dict:
@@ -1109,6 +1336,7 @@ def processar_ficheiro(caminho: Path, env: dict, registo: dict) -> dict:
         acrescentar_msg(f"{caminho.name} ficou em saida/revisao para confirmares.")
     else:
         acrescentar_msg(f"{caminho.name} ficou pronto em saida/.")
+    threading.Thread(target=publicar_anuncio_git, args=(ficha,), daemon=True).start()
     return ficha
 
 
@@ -1368,7 +1596,11 @@ class Handler(SimpleHTTPRequestHandler):
                 self._json(403, {"ok": False, "erro": "Só neste computador ou na rede de casa."})
                 return
             env = carregar_env()
-            self._json(200, {"ok": True, "gemini": env.get("GEMINI_API_KEY") or ""})
+            self._json(200, {
+                "ok": True,
+                "gemini": env.get("GEMINI_API_KEY") or "",
+                "github": env.get("GITHUB_TOKEN") or env.get("GH_TOKEN") or "",
+            })
             return
         if parsed.path == "/api/pc-info":
             ip = ip_lan()
@@ -1559,6 +1791,7 @@ def main() -> None:
         gravar_registo({"ficheiros": {}})
     lan = ip_lan()
     threading.Thread(target=arrancar_tunel, daemon=True).start()
+    threading.Thread(target=ciclo_git, daemon=True).start()
     servidor = ThreadingHTTPServer(("0.0.0.0", PORTA), Handler)
     print(f"Site das fotos: http://127.0.0.1:{PORTA}")
     print(f"No telemóvel (mesmo Wi-Fi): http://{lan}:{PORTA}")

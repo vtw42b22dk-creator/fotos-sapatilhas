@@ -1,4 +1,4 @@
-const CACHE = "fotos-sapatilhas-v25";
+const CACHE = "fotos-sapatilhas-v26";
 const FICHEIROS = [
   "./",
   "./index.html",
@@ -41,7 +41,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== location.origin) return;
   if (event.request.method !== "GET") return;
-  if (url.pathname.includes("/api/")) return;
+  if (url.pathname.includes("/api/") || url.pathname.includes("/anuncios/")) return;
   const redePrimeiro = /\.(js|css|html)$/.test(url.pathname) || url.pathname.endsWith("/");
   if (redePrimeiro) {
     event.respondWith(

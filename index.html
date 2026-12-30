@@ -15,7 +15,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@600;700;800;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=25">
+  <link rel="stylesheet" href="styles.css?v=26">
 </head>
 <body>
   <div class="fundo" aria-hidden="true"><i></i><i></i><i></i></div>
@@ -25,7 +25,7 @@
       <div>
         <h1>Martim Bot Pro</h1>
         <p class="slogan"><span class="ponto-vivo"></span><span id="olho">Fotos das sapatilhas</span></p>
-        <p class="sub">No PC clica Enviar chave ao telemóvel. No telemóvel, no mesmo Wi-Fi, abre o QR — não o site antigo do GitHub.</p>
+        <p class="sub">Os anúncios ficam no GitHub: iguais no telemóvel e no PC, em qualquer internet.</p>
       </div>
     </div>
     <div class="selos" id="selos"></div>
@@ -135,7 +135,7 @@
 
   <dialog class="dialogo" id="dialogo-ligar">
     <h2>Ver no computador</h2>
-    <p class="meta">O telemóvel tem de estar no mesmo Wi-Fi que este PC. Abre o QR ou cola a ligação — não uses o ícone antigo do site oficial.</p>
+    <p class="meta">Abre o QR no telemóvel. Os anúncios passam para o GitHub e ficam iguais aqui e no site oficial, em qualquer internet.</p>
     <div class="caixa-ligar">
       <img id="qr-ligar" alt="QR para o telemóvel" width="220" height="220">
       <p class="url-ligar" id="url-ligar"></p>
@@ -153,6 +153,10 @@
       <label>Gemini
         <input class="texto" id="chave-gemini" autocomplete="off" spellcheck="false">
       </label>
+      <label>Token GitHub (opcional)
+        <input class="texto" id="chave-github" autocomplete="off" spellcheck="false">
+      </label>
+      <p class="meta">Só para criar anúncios no telemóvel fora de casa. Permissões: Contents deste repositório.</p>
       <div class="linha-botoes">
         <button type="submit" class="btn principal" value="guardar">Guardar</button>
         <button type="button" class="btn ghost" id="fechar-chaves">Fechar</button>
@@ -160,6 +164,6 @@
     </form>
   </dialog>
 
-  <script src="app.js?v=25" charset="utf-8"></script>
+  <script src="app.js?v=26" charset="utf-8"></script>
 </body>
 </html>

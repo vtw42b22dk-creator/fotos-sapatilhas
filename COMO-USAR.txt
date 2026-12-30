@@ -1,39 +1,21 @@
 FOTOS DAS SAPATILHAS
 ====================
 
-Para o telemóvel e o computador mostrarem os MESMOS anúncios:
+Site oficial (qualquer internet):
+https://vtw42b22dk-creator.github.io/fotos-sapatilhas/
+
+Os anúncios ficam no GitHub. O telemóvel e o computador mostram os mesmos.
 
 1. No PC deixa aberto http://127.0.0.1:8765
-2. Clica "Enviar chave ao telemóvel" — aparece um QR
-3. No telemóvel, no MESMO Wi-Fi, abre o QR (não abras o site antigo do GitHub)
-4. Tira as fotos e trata o anúncio nesse ecrã
-5. No PC, em Prontas, aparece o mesmo anúncio → Copiar para a Vinted
+2. Clica "Enviar chave ao telemóvel" e abre o QR no telemóvel
+3. Trata o anúncio — o PC grava-o no GitHub
+4. No PC, em Prontas, Copiar para a Vinted
+5. Fora de casa podes VER os anúncios no site oficial
+6. Para CRIAR anúncios fora de casa, cola um token GitHub em Chaves
+   (Contents neste repositório) e volta a enviar a chave ao telemóvel
 
-O site oficial https://vtw42b22dk-creator.github.io/fotos-sapatilhas/
-fica só no telemóvel. As fotos desse sítio NÃO passam para o PC.
-Tens de abrir o endereço do PC (o QR).
+Copiar para a Vinted é sempre no Chrome do computador, com a extensão.
 
 Título e descrição seguem sempre este formato:
   New Balance FuelCell Rebel v5 Running Shoes Beige Brown
   Sapatilhas New Balance FuelCell Rebel v5 em bege e castanho com sola creme. Modelo muito leve, confortável e em excelente estado de conservação. Tamanho 42.
-
-No computador:
-1. Faz duplo clique em abrir.bat
-2. O site abre em http://127.0.0.1:8765
-3. Indica o tamanho, larga as fotos originais no site
-4. Escolhe copiar ou corrigir defeitos
-5. Só a foto que escolheres é tratada com o fundo
-
-O canto do ecrã mostra o gasto da Gemini (hoje e total).
-
-O que o site faz
-- Analisa o par (marca, modelo, cores)
-- Monta título EN + descrição PT com o tamanho que tu indicas
-- Fotografa o par no sítio do exemplo (mesa, planta, parede, ângulo 3/4, molas, atacadores dentro)
-- Podes copiar os defeitos reais ou pedires para os retocar
-- Podes repetir a mesma foto e pedir correções por texto
-
-No Chrome do computador, com o bot da Vinted ligado:
-"Copiar para a Vinted" cola a foto, o título e a descrição num anúncio novo.
-O bot não publica — revês e clicas tu.
- Recarrega a extensão em chrome://extensions depois de actualizar o bot.
