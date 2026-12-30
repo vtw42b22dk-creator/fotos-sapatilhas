@@ -1,5 +1,5 @@
 {
- "atualizado": "2026-12-30T20:25:50.609Z",
+ "atualizado": "2026-12-30T20:25:53.251Z",
  "criado": "2026-12-30T20:25:50.595Z",
  "custo": "",
  "estado": "rever",
@@ -17,6 +17,7 @@
   "quando": "2026-12-30T20:25:50.608Z",
   "analisar": true
  },
+ "ia_usd": 0.00032729999999999993,
  "id": "1798662350595-k9dhf",
  "modo": "copiar",
  "original": "112c95db1f49f5236bd5941e6cd620df0135722c",
