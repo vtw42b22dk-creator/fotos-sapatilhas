@@ -1,0 +1,36 @@
+{
+ "atualizado": "2026-12-30T20:19:44.029Z",
+ "confianca": 0.9,
+ "cor_en": "Beige Gold",
+ "cor_pt": "bege e dourado",
+ "criado": "2026-12-30T17:49:41.742Z",
+ "defeitos": [
+  {
+   "zona": "atacadores",
+   "tipo": "desgaste",
+   "gravidade": "baixa",
+   "descricao": "Ligeiras marcas de uso nos atacadores"
+  }
+ ],
+ "estado": "pronta",
+ "estado_geral": "Bom estado geral, com ligeiros sinais de uso",
+ "extras": [
+  "21fb2258772bc9dc1ad60cfb62edd904f9e45e11",
+  "28943bb2be2af0eb15361df0dac10e3c0723e622",
+  "7909e414e28e270f786b9ad7c5e4f72cd07ad272",
+  "8be67d9cb3a9f4bc6eec3cc7c082c555322d6c95",
+  "a29349b697cd8dce322925dde3ec2bbd9ed747d2"
+ ],
+ "foto": "b0ff807712bcdad1719143a6879c4528fd6428ac",
+ "ia_usd": 0.067809,
+ "id": "1798652981742-IMG_2320.jpg",
+ "leveza": "super",
+ "marca": "Hoka",
+ "modelo_provavel": "Clifton",
+ "motivos": [],
+ "original": "b2726ce3f2767d100b615a5418cf8e8fd4c696e0",
+ "sola_pt": "",
+ "tamanho": "39",
+ "tipo": "anuncio",
+ "tipo_en": "Running Shoes"
+}

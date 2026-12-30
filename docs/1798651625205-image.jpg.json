@@ -1,0 +1,30 @@
+{
+ "atualizado": "2026-12-30T20:19:43.987Z",
+ "confianca": 0.9,
+ "cor_en": "Beige Cream",
+ "cor_pt": "bege e creme",
+ "criado": "2026-12-30T17:27:05.205Z",
+ "defeitos": [
+  {
+   "zona": "Sola",
+   "tipo": "desgaste",
+   "gravidade": "baixa",
+   "descricao": "Ligeira sujidade acumulada"
+  }
+ ],
+ "estado": "pronta",
+ "estado_geral": "Bom estado geral, com ligeiros sinais de uso",
+ "extras": [],
+ "foto": "99640fe9f23fc9f39942972b3c4c8fce7b0013df",
+ "ia_usd": 0.067809,
+ "id": "1798651625205-image.jpg",
+ "leveza": "super",
+ "marca": "Hoka",
+ "modelo_provavel": "Clifton",
+ "motivos": [],
+ "original": "0d78da880cd23d987eac002a252f8a4677fd084e",
+ "sola_pt": "creme",
+ "tamanho": "39",
+ "tipo": "anuncio",
+ "tipo_en": "Running Shoes"
+}
