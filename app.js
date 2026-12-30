@@ -48,19 +48,22 @@ const PROMPT_CENA = `Image 1 is the pair of sneakers to list. Keep their exact r
 
 Image 2 is the EMPTY photography set that MUST appear in the result: light oak table, beige textured wall, small plant in a black pot on the left. Use this set exactly. Do not invent another room, studio, floor or wall.
 
-Image 3 is ONLY a camera, layout and presentation reference (grey/orange ASICS). Copy:
+Image 3 is ONLY a camera, layout, VOLUME and SMOOTHNESS reference (grey/orange ASICS). Copy:
 - camera height and three-quarter side view from the left
 - both shoes sitting on the table pointing left, same size in the frame, same contact shadow on the wood
-- the silver coiled metal spring shoe tree inserted in each shoe opening, giving the uppers full volume like image 3
+- the silver coiled metal spring shoe tree inserted in each shoe opening
+- uppers TAUT, plump, round and SMOOTH like image 3 — not empty, not wavy, not rumpled, not crushed
 - laces tucked INSIDE the sneakers (stuffed into the opening), not hanging, not in a bow on the vamp
-Do NOT copy those ASICS, their color, or their logos. DO copy the metal shoe trees and the tucked-laces presentation.
+Do NOT copy those ASICS, their color, or their logos. DO copy the stuffed volume, smooth uppers, metal shoe trees and tucked-laces presentation.
 
 Task: photograph the sneakers from image 1 sitting on the table of image 2, with the same composition and presentation as image 3. Restage them. Do not paste the original camera angle (hand-held, top-down, on a bed, etc.).
 Insert a silver metal spring shoe tree in each sneaker so they stand plump, not collapsed.
 Tuck every lace inside the shoes.
 Remove hands, arms, people, hangers, beds, walls from image 1, text and watermarks.
 If both shoes are visible in image 1, show both sitting like image 3. If only one is clearly visible, show that one in the front-shoe position of image 3, still with the shoe tree and laces tucked in.
-ALWAYS, in every mode: gently smooth photographic rumples, waves and crumpled-looking fabric on the sneakers so the photo looks tidy and the uppers sit naturally (well stuffed, not wavy or crushed). This is a light photo tidy-up only. Do not reshape the pair. Do not change colors, materials, logos or model. Do not invent damage. Do not make radical edits.
+
+CRITICAL in EVERY mode: image 1 is often an empty, collapsed, wavy or rumpled phone photo. That crumpled look is NOT wear. You MUST restage the pair stuffed, with smooth taut uppers like image 3. Flatten waves, rumples, crushed toeboxes and wrinkled mesh/knit. Do not leave the shoes looking like an unstuffed sock.
+Do not reshape the pair into a different model. Do not change colors, materials or logos. Do not invent damage. Do not make radical identity edits.
 Photorealistic product photo. Portrait 3:4. No text overlay.`;
 
 const PRECOS_USD = {
@@ -126,8 +129,8 @@ function montarTextos(analise, tamanho) {
 
 function promptCena({ corrigirDefeitos, pedido, temFotoAtual } = {}) {
   let extra = corrigirDefeitos
-    ? "\n\nDefect policy: RETOUCH real wear. Remove scuffs, stains, dirt, scratches, marks and visible defects so they look clean and listing-ready. Still only light edits: keep the exact model, colors, logos and shape. Do not invent a different pair. Do not restyle the shoes."
-    : "\n\nDefect policy: COPY WEAR EXACTLY. Keep all stains, scuffs, scratches, dirt, holes and real defects from image 1. Do not clean, beautify or retouch those defects. The only allowed tidy-up is smoothing photographic rumples/waves/crumpled fabric as described above — not removing wear.";
+    ? "\n\nDefect policy: Also RETOUCH real wear (scuffs, stains, dirt, scratches, marks). Keep the exact model, colors, logos and shape. Do not invent a different pair."
+    : "\n\nDefect policy: COPY REAL WEAR EXACTLY (stains, scuffs, scratches, dirt, holes, paint). Do NOT keep empty-shoe wrinkles, waves or rumpled fabric — those must be smoothed with shoe trees as described above. Do not remove actual defects.";
   if (temFotoAtual) {
     extra += "\n\nImage 4 is the current listing photo. Apply the user correction to it. Keep the same table, plant, wall, camera, shoe trees and tucked laces unless the user asks otherwise.";
   }
@@ -848,6 +851,29 @@ async function fetchGitFicheiro(rel) {
   return null;
 }
 
+function podeFalarComPc() {
+  if (apiBase) return true;
+  if (/github\.io$/i.test(location.hostname)) return false;
+  return modo === "servidor";
+}
+
+async function descobrirPc() {
+  try {
+    const ir = await fetchGitFicheiro("anuncios/pc.json");
+    if (!ir) return "";
+    const j = await ir.json().catch(() => ({}));
+    const api = String(j.api || "").trim().replace(/\/$/, "");
+    if (!/^https:\/\//i.test(api)) return "";
+    const res = await fetchTempo(`${api}/api/estado`, { cache: "no-store" }, 8000);
+    if (!res.ok || !(await res.json())?.ok) return "";
+    gravarApiUrl(api);
+    apiBase = api;
+    return api;
+  } catch (e) {
+    return "";
+  }
+}
+
 async function enviarAnuncioAoGit(ficha) {
   if (!lerGitToken() || !ficha?.fotoBlob) return "";
   const ident = String(ficha.id || "").replace(/[^a-zA-Z0-9._-]/g, "");
@@ -971,12 +997,14 @@ async function enviarAnuncioAoPc(ficha) {
     const pacote = await fichaParaEnvio(ficha);
     if (!pacote.foto) {
       acrescentarMsgLocal("Não havia foto para enviar ao PC.");
+    } else if (!podeFalarComPc()) {
+      acrescentarMsgLocal("À espera do computador. Deixa o site das fotos aberto no PC.");
     } else {
       const r = await fetchTempo(apiUrl("api/anuncio"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(pacote),
-      }, 30000);
+      }, 45000);
       const j = await r.json().catch(() => ({}));
       if (r.ok && j.ok !== false) via = "servidor";
       else acrescentarMsgLocal(`O PC recusou o anúncio (${r.status}).`);
@@ -1478,16 +1506,19 @@ async function processarFotosAgora(lista) {
     barra.hidden = false;
     barraFill.style.width = "100%";
     estadoTexto.textContent = "A enviar o anúncio para o computador...";
-    const via = await enviarAnuncioAoPc(ficha);
+    if (modo !== "servidor") modo = await detetarModo();
+    let via = await enviarAnuncioAoPc(ficha);
+    if (!via) {
+      modo = await detetarModo();
+      via = await enviarAnuncioAoPc(ficha);
+    }
     if (via) {
       estadoTexto.textContent = motivos.length
-        ? "Anúncio no GitHub — ficou para reveres no telemóvel e no PC."
-        : "Anúncio no GitHub. No telemóvel e no PC aparece o mesmo. No computador clica Copiar para a Vinted.";
-      acrescentarMsgLocal("Anúncio igual no telemóvel e no PC (GitHub).");
-    } else if (modo === "servidor") {
-      estadoTexto.textContent = "Anúncio tratado, mas ainda não gravou no GitHub/PC. Toca em Mandar para o PC.";
+        ? "Anúncio no telemóvel e no PC — ficou para reveres."
+        : "Anúncio no telemóvel e no PC. No computador clica Copiar para a Vinted.";
+      acrescentarMsgLocal("Anúncio igual no telemóvel e no PC.");
     } else {
-      estadoTexto.textContent = "Anúncio só neste telemóvel. No PC clica Enviar chave ao telemóvel e abre o QR do site oficial.";
+      estadoTexto.textContent = "Anúncio neste telemóvel. Deixa o site aberto no PC — envio sozinho quando ligar.";
     }
   } finally {
     aCorrerLocal = false;
@@ -1509,16 +1540,17 @@ async function detetarModo() {
     const res = await fetchTempo("api/estado", { cache: "no-store" }, 2000);
     if (res.ok && (await res.json())?.ok) return "servidor";
   } catch (e) {}
-  const remoto = lerApiUrl();
-  if (/^https:\/\//i.test(remoto)) {
+  const guardado = lerApiUrl();
+  if (/^https:\/\//i.test(guardado)) {
     try {
-      const res = await fetchTempo(`${remoto}/api/estado`, { cache: "no-store" }, 8000);
+      const res = await fetchTempo(`${guardado}/api/estado`, { cache: "no-store" }, 8000);
       if (res.ok && (await res.json())?.ok) {
-        apiBase = remoto;
+        apiBase = guardado;
         return "servidor";
       }
     } catch (e) {}
   }
+  if (await descobrirPc()) return "servidor";
   return "telemovel";
 }
 
@@ -1548,7 +1580,7 @@ function pintar(data) {
   ultimo = data;
   const estado = data.estado || {};
   const aCorrer = Boolean(estado.a_correr);
-  const juntos = modo === "servidor" || salaLigada || gitLigado;
+  const juntos = modo === "servidor" || Boolean(apiBase) || salaLigada || gitLigado;
   olho.textContent = juntos
     ? (eTelemovel() ? "Fotos · iguais no PC" : "Fotos · iguais no telemóvel")
     : "Fotos das sapatilhas";
@@ -2068,18 +2100,14 @@ document.getElementById("ligar-telemovel")?.addEventListener("click", async () =
     const info = await fetchTempo("api/pc-info", { cache: "no-store" }, 4000).then((r) => r.json()).catch(() => ({}));
     const lan = String(info.url || "").replace(/\/$/, "");
     if (lan) gravarPcUrl(lan);
-    if (git) urlLigar = `${PAGINA_TELEMOVEL}#g=${encodeURIComponent(chave)}&git=${encodeURIComponent(git)}`;
-    else if (lan) urlLigar = `${lan}/#g=${encodeURIComponent(chave)}`;
-    else urlLigar = `${PAGINA_TELEMOVEL}#g=${encodeURIComponent(chave)}`;
+    urlLigar = `${PAGINA_TELEMOVEL}#g=${encodeURIComponent(chave)}`;
     const qr = document.getElementById("qr-ligar");
     const txt = document.getElementById("url-ligar");
     if (qr) qr.src = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&margin=8&data=${encodeURIComponent(urlLigar)}`;
     if (txt) txt.textContent = urlLigar;
     await navigator.clipboard.writeText(urlLigar).catch(() => {});
     document.getElementById("dialogo-ligar")?.showModal();
-    estadoTexto.textContent = git
-      ? "Ligação copiada. Abre o QR no telemóvel — site oficial, qualquer internet. Os anúncios ficam no GitHub."
-      : "Ligação copiada. Abre o QR no mesmo Wi-Fi; o PC grava os anúncios no GitHub. Depois vês-os no site oficial em qualquer internet.";
+    estadoTexto.textContent = "Ligação copiada. Abre o site oficial no telemóvel. Com este PC ligado, os anúncios ficam iguais nos dois.";
   } catch (e) {
     estadoTexto.textContent = String(e.message || e);
   }
@@ -2503,7 +2531,7 @@ async function arranque() {
   }
   pingBotVinted().catch(() => {});
   if (eTelemovel()) document.getElementById("ligar-telemovel")?.setAttribute("hidden", "");
-  document.getElementById("ajuda-entrada").textContent = "Novo anúncio → tira a sequência → escolhe o fundo. Os anúncios ficam no GitHub: iguais no telemóvel e no PC, em qualquer internet.";
+  document.getElementById("ajuda-entrada").textContent = "Novo anúncio → tira a sequência → escolhe o fundo. Com o PC ligado, o anúncio aparece nos dois lados.";
   if (!lerChaves().gemini) {
     estadoTexto.textContent = "Falta a chave Gemini. No PC clica Enviar chave ao telemóvel e abre o QR aqui.";
   }
@@ -2525,10 +2553,11 @@ async function arranque() {
     if (aCorrerLocal || aEnviar || aMandarVinted || aSincronizarGit) return;
     puxarAnunciosGit().catch(() => {});
   }, 8000);
-  setInterval(() => {
+  setInterval(async () => {
     if (aCorrerLocal || aEnviar || aMandarVinted) return;
-    enviarPendentesAoPc().catch(() => {});
-  }, 12000);
+    if (modo !== "servidor") modo = await detetarModo();
+    if (modo === "servidor") enviarPendentesAoPc().catch(() => {});
+  }, 8000);
   setInterval(() => {
     if (aCorrerLocal || aSincronizar || aEnviar) return;
     sincronizarSala();

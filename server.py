@@ -80,19 +80,22 @@ PROMPT_CENA = """Image 1 is the pair of sneakers to list. Keep their exact real 
 
 Image 2 is the EMPTY photography set that MUST appear in the result: light oak table, beige textured wall, small plant in a black pot on the left. Use this set exactly. Do not invent another room, studio, floor or wall.
 
-Image 3 is ONLY a camera, layout and presentation reference (grey/orange ASICS). Copy:
+Image 3 is ONLY a camera, layout, VOLUME and SMOOTHNESS reference (grey/orange ASICS). Copy:
 - camera height and three-quarter side view from the left
 - both shoes sitting on the table pointing left, same size in the frame, same contact shadow on the wood
-- the silver coiled metal spring shoe tree inserted in each shoe opening, giving the uppers full volume like image 3
+- the silver coiled metal spring shoe tree inserted in each shoe opening
+- uppers TAUT, plump, round and SMOOTH like image 3 — not empty, not wavy, not rumpled, not crushed
 - laces tucked INSIDE the sneakers (stuffed into the opening), not hanging, not in a bow on the vamp
-Do NOT copy those ASICS, their color, or their logos. DO copy the metal shoe trees and the tucked-laces presentation.
+Do NOT copy those ASICS, their color, or their logos. DO copy the stuffed volume, smooth uppers, metal shoe trees and tucked-laces presentation.
 
 Task: photograph the sneakers from image 1 sitting on the table of image 2, with the same composition and presentation as image 3. Restage them. Do not paste the original camera angle (hand-held, top-down, on a bed, etc.).
 Insert a silver metal spring shoe tree in each sneaker so they stand plump, not collapsed.
 Tuck every lace inside the shoes.
 Remove hands, arms, people, hangers, beds, walls from image 1, text and watermarks.
 If both shoes are visible in image 1, show both sitting like image 3. If only one is clearly visible, show that one in the front-shoe position of image 3, still with the shoe tree and laces tucked in.
-ALWAYS, in every mode: gently smooth photographic rumples, waves and crumpled-looking fabric on the sneakers so the photo looks tidy and the uppers sit naturally (well stuffed, not wavy or crushed). This is a light photo tidy-up only. Do not reshape the pair. Do not change colors, materials, logos or model. Do not invent damage. Do not make radical edits.
+
+CRITICAL in EVERY mode: image 1 is often an empty, collapsed, wavy or rumpled phone photo. That crumpled look is NOT wear. You MUST restage the pair stuffed, with smooth taut uppers like image 3. Flatten waves, rumples, crushed toeboxes and wrinkled mesh/knit. Do not leave the shoes looking like an unstuffed sock.
+Do not reshape the pair into a different model. Do not change colors, materials or logos. Do not invent damage. Do not make radical identity edits.
 Photorealistic product photo. Portrait 3:4. No text overlay.
 """
 
@@ -190,9 +193,9 @@ def gravar_opcoes(data: dict) -> None:
 
 def prompt_cena(corrigir_defeitos: bool = False, pedido: str = "", tem_foto_atual: bool = False) -> str:
     extra = (
-        "\n\nDefect policy: RETOUCH real wear. Remove scuffs, stains, dirt, scratches, marks and visible defects so they look clean and listing-ready. Still only light edits: keep the exact model, colors, logos and shape. Do not invent a different pair. Do not restyle the shoes."
+        "\n\nDefect policy: Also RETOUCH real wear (scuffs, stains, dirt, scratches, marks). Keep the exact model, colors, logos and shape. Do not invent a different pair."
         if corrigir_defeitos
-        else "\n\nDefect policy: COPY WEAR EXACTLY. Keep all stains, scuffs, scratches, dirt, holes and real defects from image 1. Do not clean, beautify or retouch those defects. The only allowed tidy-up is smoothing photographic rumples/waves/crumpled fabric as described above — not removing wear."
+        else "\n\nDefect policy: COPY REAL WEAR EXACTLY (stains, scuffs, scratches, dirt, holes, paint). Do NOT keep empty-shoe wrinkles, waves or rumpled fabric — those must be smoothed with shoe trees as described above. Do not remove actual defects."
     )
     if tem_foto_atual:
         extra += "\n\nImage 4 is the current listing photo. Apply the user correction to it. Keep the same table, plant, wall, camera, shoe trees and tucked laces unless the user asks otherwise."
@@ -377,7 +380,8 @@ def arrancar_tunel() -> None:
         if m:
             TUNEL["url"] = m.group(0)
             print(f"Ligação segura do telemóvel: {TUNEL['url']}")
-            print("No PC clica Enviar chave ao telemóvel e abre a ligação copiada no telemóvel.")
+            print("O site oficial no telemóvel liga sozinho a este PC.")
+            threading.Thread(target=publicar_pc_ligacao, daemon=True).start()
             break
 
 
@@ -735,10 +739,36 @@ def importar_anuncios_git() -> None:
         acrescentar_msg(f"Recebi do GitHub o anúncio {(ficha.get('analise') or {}).get('titulo_en') or ident}.")
 
 
+def publicar_pc_ligacao() -> None:
+    repo = pasta_repo_git()
+    tunel = str(TUNEL.get("url") or "").strip().rstrip("/")
+    if not repo or not tunel:
+        return
+    pasta = repo / "anuncios"
+    pasta.mkdir(parents=True, exist_ok=True)
+    caminho = pasta / "pc.json"
+    atual = {}
+    try:
+        atual = json.loads(caminho.read_text(encoding="utf-8"))
+    except Exception:
+        atual = {}
+    if str(atual.get("api") or "").rstrip("/") == tunel:
+        return
+    dados = {
+        "v": 1,
+        "api": tunel,
+        "lan": f"http://{ip_lan()}:{PORTA}",
+        "atualizado_em": agora_iso(),
+    }
+    caminho.write_text(json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")
+    git_publicar("Ligacao do PC para o telemovel")
+
+
 def ciclo_git() -> None:
     while True:
         try:
             importar_anuncios_git()
+            publicar_pc_ligacao()
         except Exception:
             traceback.print_exc()
         time.sleep(20)
