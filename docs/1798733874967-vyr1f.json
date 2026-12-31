@@ -1,8 +1,13 @@
 {
- "atualizado": "2026-12-31T16:17:58.211Z",
+ "atualizado": "2026-12-31T16:18:09.813Z",
+ "confianca": 0.9,
+ "cor_en": "Beige Mint",
+ "cor_pt": "bege",
  "criado": "2026-12-31T16:17:54.967Z",
  "custo": "",
- "estado": "rever",
+ "defeitos": [],
+ "estado": "pronta",
+ "estado_geral": "Bom estado geral, com pouco uso aparente.",
  "extras": [
   "63c72d6a986beb9e1c3c334df4b102f6c3d9205b",
   "200a1e5f4d2a04f197a7eafd54dbb5f2493b7c37",
@@ -12,17 +17,19 @@
   "23eea2f6eea064a78691c557e2972d1a6329a4d3",
   "498990a69790515c9a08327605a5febd1449e57c"
  ],
- "ia": {
-  "estado": "a_correr",
-  "dev": "u9jfqhxr",
-  "quando": "2026-12-31T16:17:54.982Z",
-  "analisar": true
- },
- "ia_usd": 0.0002985,
+ "foto": "9bc132c47d55678a150b0bdab45aace6dcbd99e1",
+ "ia": null,
+ "ia_usd": 0.0681855,
  "id": "1798733874967-vyr1f",
+ "leveza": "muito",
+ "marca": "Nike",
+ "modelo_provavel": "React Pegasus Trail 4",
  "modo": "copiar",
+ "motivos": [],
  "original": "c07de5652bfd94b70139ddf3509be9e2742eb95d",
  "preco": "",
+ "sola_pt": "verde",
  "tamanho": "39",
- "tipo": "anuncio"
+ "tipo": "anuncio",
+ "tipo_en": "Running Shoes"
 }
