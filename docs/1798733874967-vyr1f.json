@@ -1,5 +1,5 @@
 {
- "atualizado": "2026-12-31T16:19:20.773Z",
+ "atualizado": "2026-12-31T16:19:36.691Z",
  "confianca": 0.9,
  "cor_en": "Beige Mint",
  "cor_pt": "bege",
@@ -33,5 +33,11 @@
  "tamanho": "39",
  "tipo": "anuncio",
  "tipo_en": "Running Shoes",
- "vintedRes": null
+ "vintedRes": {
+  "ok": true,
+  "faltam": [],
+  "erro": "",
+  "fotos": 8,
+  "quando": "2026-12-31T16:19:36.690Z"
+ }
 }
