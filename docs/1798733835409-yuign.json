@@ -1,5 +1,5 @@
 {
- "atualizado": "2026-12-31T16:17:59.663Z",
+ "atualizado": "2026-12-31T16:18:15.812Z",
  "confianca": 0.95,
  "cor_en": "Pink White",
  "cor_pt": "rosa",
@@ -31,5 +31,11 @@
  "tamanho": "42",
  "tipo": "anuncio",
  "tipo_en": "Running Shoes",
- "vintedRes": null
+ "vintedRes": {
+  "ok": true,
+  "faltam": [],
+  "erro": "",
+  "fotos": 7,
+  "quando": "2026-12-31T16:18:15.812Z"
+ }
 }
