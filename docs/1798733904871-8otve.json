@@ -1,0 +1,24 @@
+{
+ "atualizado": "2026-12-31T16:18:24.886Z",
+ "criado": "2026-12-31T16:18:24.871Z",
+ "custo": "",
+ "estado": "rever",
+ "extras": [
+  "658c361d9ac50e113b318a48d9eb483d61aa2b41",
+  "203b7d24b9ae46d8ea5da84d539e3994e4ac46d3",
+  "d37065b9c40f414b54e184b6fab1bb94ff6b4bf6",
+  "f2ab0c6d015b3d402d034a76b6171b26b669899c"
+ ],
+ "ia": {
+  "estado": "a_correr",
+  "dev": "u9jfqhxr",
+  "quando": "2026-12-31T16:18:24.886Z",
+  "analisar": true
+ },
+ "id": "1798733904871-8otve",
+ "modo": "copiar",
+ "original": "dca530b79e205556efc960082d923b523ea395be",
+ "preco": "",
+ "tamanho": "40",
+ "tipo": "anuncio"
+}
