@@ -1,5 +1,5 @@
 {
- "atualizado": "2026-12-31T16:16:26.635Z",
+ "atualizado": "2026-12-31T16:19:20.773Z",
  "confianca": 0.9,
  "cor_en": "Beige Mint",
  "cor_pt": "bege",
@@ -32,5 +32,6 @@
  "sola_pt": "verde",
  "tamanho": "39",
  "tipo": "anuncio",
- "tipo_en": "Running Shoes"
+ "tipo_en": "Running Shoes",
+ "vintedRes": null
 }
