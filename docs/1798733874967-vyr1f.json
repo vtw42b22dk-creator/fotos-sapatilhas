@@ -1,5 +1,5 @@
 {
- "atualizado": "2026-12-31T16:18:09.813Z",
+ "atualizado": "2026-12-31T16:15:27.890Z",
  "confianca": 0.9,
  "cor_en": "Beige Mint",
  "cor_pt": "bege",
@@ -18,7 +18,12 @@
   "498990a69790515c9a08327605a5febd1449e57c"
  ],
  "foto": "9bc132c47d55678a150b0bdab45aace6dcbd99e1",
- "ia": null,
+ "ia": {
+  "estado": "a_correr",
+  "dev": "ywrlrxh1",
+  "quando": "2026-12-31T16:15:27.890Z",
+  "analisar": false
+ },
  "ia_usd": 0.0681855,
  "id": "1798733874967-vyr1f",
  "leveza": "muito",
