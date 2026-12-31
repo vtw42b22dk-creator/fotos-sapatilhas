@@ -1,5 +1,5 @@
 {
- "atualizado": "2026-12-31T16:25:35.513Z",
+ "atualizado": "2026-12-31T16:25:49.504Z",
  "confianca": 0.95,
  "cor_en": "Grey Orange White",
  "cor_pt": "cinzento e laranja",
@@ -31,5 +31,11 @@
  "tamanho": "42,5",
  "tipo": "anuncio",
  "tipo_en": "Running Shoes",
- "vintedRes": null
+ "vintedRes": {
+  "ok": true,
+  "faltam": [],
+  "erro": "",
+  "fotos": 7,
+  "quando": "2026-12-31T16:25:49.504Z"
+ }
 }
