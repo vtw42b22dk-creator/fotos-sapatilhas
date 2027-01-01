@@ -1,8 +1,13 @@
 {
- "atualizado": "2027-01-01T17:18:06.044Z",
+ "atualizado": "2027-01-01T17:18:15.613Z",
+ "confianca": 0.95,
+ "cor_en": "Grey Cream",
+ "cor_pt": "cinzento",
  "criado": "2027-01-01T17:19:06.576Z",
  "custo": "",
- "estado": "rever",
+ "defeitos": [],
+ "estado": "pronta",
+ "estado_geral": "excelente estado, com pouco uso visivel",
  "extras": [
   "cc2da3be2eac2a5092416fa0d8c03b43852e783e",
   "cdceacc1a431dd2296f2e92d9e8e533a14ae581b",
@@ -10,17 +15,19 @@
   "90895ab29bce9b7b09707cfe606b4c7ac69d2a7a",
   "d49b16bd5f50ae26bfe502ee9859e953f6dee614"
  ],
- "ia": {
-  "estado": "a_correr",
-  "dev": "ywrlrxh1",
-  "quando": "2027-01-01T17:18:02.678Z",
-  "analisar": true
- },
- "ia_usd": 0.00029969999999999997,
+ "foto": "20a207f5cd5260245cbddbcaa97b6858ba6813ad",
+ "ia": null,
+ "ia_usd": 0.0681867,
  "id": "1798823946576-i5r1v",
+ "leveza": "super",
+ "marca": "New Balance",
+ "modelo_provavel": "1906R",
  "modo": "copiar",
+ "motivos": [],
  "original": "527aa8afb63580f72fe5897ae907f57a2f1baddd",
  "preco": "",
+ "sola_pt": "creme",
  "tamanho": "43",
- "tipo": "anuncio"
+ "tipo": "anuncio",
+ "tipo_en": "Running Shoes"
 }
