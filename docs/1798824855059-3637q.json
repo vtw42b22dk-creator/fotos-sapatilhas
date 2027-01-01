@@ -1,5 +1,5 @@
 {
- "atualizado": "2027-01-01T17:34:26.577Z",
+ "atualizado": "2027-01-01T17:33:31.412Z",
  "confianca": 0.95,
  "cor_en": "Grey Pink White",
  "cor_pt": "cinzento e rosa",
@@ -39,5 +39,11 @@
  "tamanho": "41,5",
  "tipo": "anuncio",
  "tipo_en": "Running Shoes",
- "vintedRes": null
+ "vintedRes": {
+  "ok": true,
+  "faltam": [],
+  "erro": "",
+  "fotos": 8,
+  "quando": "2027-01-01T17:33:31.412Z"
+ }
 }
