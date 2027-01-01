@@ -1,5 +1,5 @@
 {
- "atualizado": "2027-01-01T17:26:29.914Z",
+ "atualizado": "2027-01-01T17:32:05.393Z",
  "confianca": 0.95,
  "cor_en": "Grey Cream",
  "cor_pt": "cinzento",
@@ -33,5 +33,6 @@
  "tamanho": "43",
  "tipo": "anuncio",
  "tipo_en": "Running Shoes",
- "titulo": "New Balance 1906R Running Shoes Grey"
+ "titulo": "New Balance 1906R Running Shoes Grey",
+ "vintedRes": null
 }
