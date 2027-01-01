@@ -1,5 +1,5 @@
 {
- "atualizado": "2027-01-01T17:26:46.346Z",
+ "atualizado": "2027-01-01T17:26:55.962Z",
  "confianca": 0.95,
  "cor_en": "Grey Pink White Orange",
  "cor_pt": "cinzento e rosa",
@@ -26,7 +26,12 @@
  ],
  "foto": "9aa7d449c92530be8f65ad142de2829518b85f9a",
  "fotoAnterior": "bbdc65e4eae5a6bfb3e58fe09518973c396c15ec",
- "ia": null,
+ "ia": {
+  "estado": "a_correr",
+  "dev": "ywrlrxh1",
+  "quando": "2027-01-01T17:26:55.962Z",
+  "analisar": false
+ },
  "ia_usd": 0.2041635,
  "id": "1798824490543-qmpof",
  "leveza": "super",
