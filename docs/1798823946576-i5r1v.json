@@ -1,5 +1,5 @@
 {
- "atualizado": "2027-01-01T17:18:38.456Z",
+ "atualizado": "2027-01-01T17:19:54.846Z",
  "confianca": 0.95,
  "cor_en": "Grey Cream",
  "cor_pt": "cinzento",
@@ -17,7 +17,12 @@
  ],
  "foto": "edb5619db7d36c117006ac448ee4ec179c32c7ef",
  "fotoAnterior": "20a207f5cd5260245cbddbcaa97b6858ba6813ad",
- "ia": null,
+ "ia": {
+  "estado": "a_correr",
+  "dev": "ywrlrxh1",
+  "quando": "2027-01-01T17:19:54.845Z",
+  "analisar": false
+ },
  "ia_usd": 0.13607370000000002,
  "id": "1798823946576-i5r1v",
  "leveza": "super",
