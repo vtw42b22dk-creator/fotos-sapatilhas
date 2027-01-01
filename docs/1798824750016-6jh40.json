@@ -1,8 +1,26 @@
 {
- "atualizado": "2027-01-01T17:32:33.471Z",
+ "atualizado": "2027-01-01T17:32:40.438Z",
+ "confianca": 0.95,
+ "cor_en": "Grey Pink White",
+ "cor_pt": "cinzento e rosa",
  "criado": "2027-01-01T17:32:30.016Z",
  "custo": "",
- "estado": "rever",
+ "defeitos": [
+  {
+   "zona": "biqueira",
+   "tipo": "sujidade",
+   "gravidade": "baixa",
+   "descricao": "Ligeiras manchas de sujidade acumulada no tecido superior frontal."
+  },
+  {
+   "zona": "entressola",
+   "tipo": "desgaste",
+   "gravidade": "baixa",
+   "descricao": "Pequenas marcas de uso na entressola branca."
+  }
+ ],
+ "estado": "pronta",
+ "estado_geral": "Bom estado geral, com ligeira sujidade na zona frontal e sola.",
  "extras": [
   "013cbc86270f30723a01f542ea0c67c64c0005e2",
   "cf322cf33009daba638fbf70dc6f2c396bfe6001",
@@ -12,17 +30,19 @@
   "b77efd2168a219431d9834254be08bb05db1139b",
   "8a69808368b9f3205e2ac87c8c7f6b0afd1c8607"
  ],
- "ia": {
-  "estado": "a_correr",
-  "dev": "u9jfqhxr",
-  "quando": "2027-01-01T17:32:30.031Z",
-  "analisar": true
- },
- "ia_usd": 0.0003717,
+ "foto": "7aff29df814ae8852b681a8182fa5246d4fd0c53",
+ "ia": null,
+ "ia_usd": 0.0682587,
  "id": "1798824750016-6jh40",
+ "leveza": "super",
+ "marca": "New Balance",
+ "modelo_provavel": "FuelCell Rebel v4",
  "modo": "copiar",
+ "motivos": [],
  "original": "bfbc582d8db5be0828b24933b6005fc23d777c1a",
  "preco": "",
+ "sola_pt": "branco",
  "tamanho": "41,5",
- "tipo": "anuncio"
+ "tipo": "anuncio",
+ "tipo_en": "Running Shoes"
 }
