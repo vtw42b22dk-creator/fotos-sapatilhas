@@ -1,5 +1,5 @@
 {
- "atualizado": "2027-01-01T17:32:40.438Z",
+ "atualizado": "2027-01-01T17:32:53.887Z",
  "confianca": 0.95,
  "cor_en": "Grey Pink White",
  "cor_pt": "cinzento e rosa",
@@ -31,13 +31,18 @@
   "8a69808368b9f3205e2ac87c8c7f6b0afd1c8607"
  ],
  "foto": "7aff29df814ae8852b681a8182fa5246d4fd0c53",
- "ia": null,
+ "ia": {
+  "estado": "a_correr",
+  "dev": "u9jfqhxr",
+  "quando": "2027-01-01T17:32:53.887Z",
+  "analisar": false
+ },
  "ia_usd": 0.0682587,
  "id": "1798824750016-6jh40",
  "leveza": "super",
  "marca": "New Balance",
  "modelo_provavel": "FuelCell Rebel v4",
- "modo": "copiar",
+ "modo": "corrigir",
  "motivos": [],
  "original": "bfbc582d8db5be0828b24933b6005fc23d777c1a",
  "preco": "",
