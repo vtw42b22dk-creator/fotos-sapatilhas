@@ -1,5 +1,5 @@
 {
- "atualizado": "2027-01-01T17:33:04.539Z",
+ "atualizado": "2027-01-01T17:33:19.035Z",
  "confianca": 0.95,
  "cor_en": "Grey Pink White",
  "cor_pt": "cinzento e rosa",
@@ -30,15 +30,10 @@
   "b77efd2168a219431d9834254be08bb05db1139b",
   "8a69808368b9f3205e2ac87c8c7f6b0afd1c8607"
  ],
- "foto": "36fc5b0c56f4ab9b8636c6078f6a4510074ac95d",
- "fotoAnterior": "7aff29df814ae8852b681a8182fa5246d4fd0c53",
- "ia": {
-  "estado": "a_correr",
-  "dev": "u9jfqhxr",
-  "quando": "2027-01-01T17:33:04.538Z",
-  "analisar": false
- },
- "ia_usd": 0.1361377,
+ "foto": "49238cee6f60f5c8593137fe0fe6b5f4a4b76f94",
+ "fotoAnterior": "36fc5b0c56f4ab9b8636c6078f6a4510074ac95d",
+ "ia": null,
+ "ia_usd": 0.2040247,
  "id": "1798824750016-6jh40",
  "leveza": "super",
  "marca": "New Balance",
